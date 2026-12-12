@@ -23,6 +23,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/file.h>
+#include <sys/ioctl.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -32,6 +33,9 @@
 
 #define QUICK_ENTRY "analog.1"          /* mod.json's second menu entry (hidden): the quick bar */
 #define AGAIN_MS 800                    /* one press, one bar: the menu takes ~100 ms to start it */
+#ifndef EVIOCSCLKID                     /* linux/input.h; not in every copy of it */
+#define EVIOCSCLKID _IOW('E', 0xa0, int)
+#endif
 
 static pthread_t g_thread;
 static volatile int g_run, g_started;
@@ -87,8 +91,9 @@ static int open_key(const char *name)
 {
     char dev[64];
     snprintf(dev, sizeof dev, "/dev/input/%s", name);
-    int fd = open(dev, O_RDONLY | O_NONBLOCK | O_CLOEXEC);
+    int fd = open(dev, O_RDONLY | O_NONBLOCK | O_CLOEXEC), clock = CLOCK_MONOTONIC;
     if (fd < 0) fprintf(stderr, "quickkey: %s: %s\n", dev, strerror(errno));
+    else if (ioctl(fd, EVIOCSCLKID, &clock) < 0) fprintf(stderr, "quickkey: %s: no monotonic times: %s\n", dev, strerror(errno));
     return fd;
 }
 
@@ -112,7 +117,9 @@ static void *watch(void *arg)
                     last = now;
                     open_bar();
                 } else if (d == 1 && ev[i].code == TG_KEY_BACK_CODE) {
-                    if (quickkey_twice(&back, now, buttons_taken(), TG_REC_AUTO_DOUBLE_MS)) toggle_recording();
+                    /* when it was pushed, not when read: a late read brings presses far apart together */
+                    const long long at = (long long)ev[i].time.tv_sec * 1000 + ev[i].time.tv_usec / 1000;
+                    if (quickkey_twice(&back, at, buttons_taken(), TG_REC_AUTO_DOUBLE_MS)) toggle_recording();
                 }
             }
         }

@@ -119,6 +119,9 @@ static int rate_change(void *rm, int start, int standard, int idle, int pending)
 }
 
 static volatile int g_ours;             /* started while analog */
+/* For auto recording, one word each: a press of the pilot's started or stopped one (UI threads, the worker takes it);
+ * the recorder refused to stop one by itself (UI thread, the worker takes it); the setting, as the worker last read it */
+static int g_by_hand, g_stop_failed, g_auto_on;
 
 #define REC_FIELD_NTSC (1001 / 60000.0)
 #define REC_FIELD_PAL  (1 / 50.0)
@@ -156,9 +159,9 @@ int record_wanted(int trigger, int long_press, int running)
 
 /* A lock lost for a moment keeps the recording: it stops after lost_ms without one, and not while there is still a
  * picture. A start is tried once a lock, so one stopped by hand stays stopped until the signal has been gone. */
-int record_auto(record_auto_t *a, int on, int running, int viewing, int link, int sync, int video, long long now_ms)
+int record_auto(record_auto_t *a, int on, int running, int viewing, int link, int video, long long now_ms)
 {
-    if (viewing && sync > 0) a->lost = 0;
+    if (viewing && link) a->lost = 0;
     else if (!a->lost) a->lost = now_ms ? now_ms : 1;
     const int gone = a->lost && now_ms - a->lost >= TG_REC_AUTO_LOST_MS && !(viewing && video);
     if (gone) a->armed = 1;
@@ -194,7 +197,8 @@ static void rate_step(void *rm)
     pthread_mutex_unlock(&g_rate);
 }
 
-int record_press(int trigger, int long_press)
+/* *did: the recorder's answer, 0 done; left alone when nothing was asked of it. 0: not ours */
+static int press(int trigger, int long_press, int *did)
 {
     if (!R.get || !stock_ui_analog()) return 0;
     int s = state(), want = s == STOPPING ? -1 : record_wanted(trigger, long_press, record_runs());
@@ -206,6 +210,7 @@ int record_press(int trigger, int long_press)
         pthread_mutex_unlock(&g_rate);
     }
     int r = want ? R.start(R.get()) : R.stop(R.get());
+    *did = r;
     if (r && want) F_SET(F.pending, 0);
     if (r == 0) g_ours = want;
     /* a start that never began recording is replaced; one whose files wait for their times is not */
@@ -217,13 +222,25 @@ int record_press(int trigger, int long_press)
     return 1;
 }
 
+int record_press(int trigger, int long_press)
+{
+    int did = -1;
+    const int mine = press(trigger, long_press, &did);
+    if (!did) F_SET(g_by_hand, 1);
+    return mine;
+}
+
 enum { WANT_STOP, WANT_START, WANT_OTHER };
 
 /* UI thread, as DJI's own buttons start and stop theirs */
 static void apply_want(void *arg)
 {
     const int want = (int)(intptr_t)arg;
-    if (want == WANT_OTHER || record_runs() != want) record_press(RECORD_BY_QUICK_BAR, 0);
+    int did = 0;
+    if (want == WANT_OTHER) { record_press(RECORD_BY_QUICK_BAR, 0); return; }
+    if (record_runs() == want || (want == WANT_START && !F_GET(g_auto_on))) return;      /* turned off meanwhile */
+    press(RECORD_BY_QUICK_BAR, 0, &did);
+    if (did && want == WANT_STOP) F_SET(g_stop_failed, 1);
 }
 
 static int status_int(const char *status, const char *key)
@@ -232,23 +249,33 @@ static int status_int(const char *status, const char *key)
     return v ? atoi(v + strlen(key)) : 0;
 }
 
+static record_auto_t g_auto = { 1, 0, 0 };      /* the worker's */
+
 static void auto_step(int analog, const char *status, int auto_on, int toggle)
 {
-    static record_auto_t a = { 1, 0, 0 };
-    if (!analog) { a = (record_auto_t){ 1, 0, 0 }; return; }
+    const int by_hand = __atomic_exchange_n(&g_by_hand, 0, __ATOMIC_ACQ_REL);
+    const int stop_failed = __atomic_exchange_n(&g_stop_failed, 0, __ATOMIC_ACQ_REL);
+    F_SET(g_auto_on, auto_on);
+    if (!analog) { g_auto = (record_auto_t){ 1, 0, 0 }; return; }
+    if (stop_failed) { g_auto.mine = 1; g_auto.lost = 0; }        /* still ours: again after another lost_ms */
+    if (by_hand) g_auto.mine = 0;            /* what runs now is the pilot's */
     if (toggle) {
-        a.mine = 0;             /* by hand now */
+        g_auto.mine = 0;             /* by hand now */
         stock_ui_post(apply_want, (void *)(intptr_t)WANT_OTHER);
         return;
     }
     const int viewing = status && !strncmp(status, "state=viewing\n", 14);
     const int s = state_of(manager());          /* the worker never makes DJI's RecordManager */
-    const int want = record_auto(&a, auto_on, s == STARTING || s == RECORDING, viewing, viewing && status_int(status, "\nlink="),
-                                 viewing ? status_int(status, "\nsync=") : 0, viewing && status_int(status, "\nvideo="),
+    const int want = record_auto(&g_auto, auto_on, s == STARTING || s == RECORDING, viewing, viewing && status_int(status, "\nlink="),
+                                 viewing && status_int(status, "\nvideo="),
                                  now_ns(CLOCK_MONOTONIC) / 1000000);
     if (want < 0) return;
+    if (stock_ui_post(apply_want, (void *)(intptr_t)want) < 0) {      /* the UI is not there yet: ask again */
+        if (want) { g_auto.armed = 1; g_auto.mine = 0; }
+        else g_auto.mine = 1;
+        return;
+    }
     TG_LOG(H, TG_INFO, "recording: by itself: %s", want ? "the picture locked" : "the signal is gone");
-    stock_ui_post(apply_want, (void *)(intptr_t)want);
 }
 
 /* GlassCoolie::handleRecordCaptureKeyEvent(bool, unsigned char) */
