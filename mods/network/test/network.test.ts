@@ -8,6 +8,7 @@ import { linuxC } from "../../../host/testing.ts";
 import { tmpDir } from "../../../host/leftovers.ts";
 import manifest from "../mod.json" with { type: "json" };
 import contract from "../contract.json" with { type: "json" };
+import device from "../../../contract/device.json" with { type: "json" };
 
 const { after, before, test } = linuxC;
 
@@ -309,6 +310,30 @@ test("a running hostapd or wpa_supplicant is never touched: refused with its pid
     assert.match(line, new RegExp(`^rc=-3 ${comm} is already running \\(pid 321\\).*nothing was touched`), "NET_FAIL_BUSY");
     assert.deepEqual(commands(e), []);
   }
+});
+
+// mods/backpack holds this lock while it listens, and lets go once it sees the link start
+test("up waits for the ELRS Backpack to give the radio back, and refuses while it keeps it", () => {
+  const holding = (e: Env, seconds: number) => {
+    const lock = join(e.root, device.paths.run, contract.wifi.backpack_lock);
+    mkdirSync(dirname(lock), { recursive: true });
+    const holder = spawn("flock", [lock, "sleep", String(seconds)], { stdio: "ignore" });
+    spawnSync("sleep", ["0.3"]);
+    return holder;
+  };
+  const soon = fakeRoot({ conf: "mode=hotspot\n" });
+  const released = holding(soon, 2);
+  const started = Date.now();
+  assert.match(drive(soon, "up")[0], /^rc=0/);
+  assert.ok(Date.now() - started >= 1000, "it waited");
+  released.kill();
+
+  const kept = fakeRoot({ conf: "mode=hotspot\n" });
+  const holder = holding(kept, 19);
+  const [line] = drive(kept, "up");
+  holder.kill();
+  assert.match(line, /^rc=-3 the ELRS Backpack mod still holds the radio.*nothing was touched/);
+  assert.deepEqual(commands(kept), []);
 });
 
 test("a zombie DJI hostapd no longer owns the radio", () => {
