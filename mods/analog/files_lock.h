@@ -81,7 +81,7 @@ static inline int files_mode_locked(const char *path, int analog, int create)
         out[used++] = '\n';
     }
     if (!replaced) { memcpy(out + used, mode, 7); used += 7; }
-    return files_replace(path, out, used);
+    return files_write(path, out, used, 1);     /* it rewrites the whole conf: the channel saved there too (I6) */
 }
 
 /* There while an O4 aircraft is armed (entry.c): nobody takes the radio then */
