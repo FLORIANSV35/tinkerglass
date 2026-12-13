@@ -164,6 +164,7 @@ static void run(void) {
                 else radio_rec = 0;
                 if (strcmp(said, last)) {
                     say("%s", said);
+                    if (open_) status("green", "Listening", said);      /* else Home says why there is no radio */
                     snprintf(last, sizeof last, "%s", said);
                 }
             }

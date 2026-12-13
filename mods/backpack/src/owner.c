@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
+#include <errno.h>
 #include <fcntl.h>
 #include <stdio.h>
 #include <string.h>
@@ -47,10 +48,11 @@ int owner_network(const char *run) {
     char p[256], text[1024];
     snprintf(p, sizeof p, "%s/../" TG_NETWORK_MOD "/" TG_BACKPACK_RADIO_NETWORK_STATE_FILE, run);
     const int fd = open(p, O_RDONLY | O_CLOEXEC);
-    if (fd < 0) return 0;
+    if (fd < 0) return errno != ENOENT;     /* a state that cannot be read: not ours to take */
     const ssize_t n = read(fd, text, sizeof text - 1);
     close(fd);
-    text[n > 0 ? n : 0] = 0;
+    if (n < 0) return 1;
+    text[n] = 0;
     tg_status s;
     tg_status_parse(text, &s);
     return s.pid > 1 && tg_status_writer_alive(&s);

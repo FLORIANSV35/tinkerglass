@@ -302,6 +302,10 @@ static void sharing(const char *dir) {
     CHECK(owner_network(run), "a link coming up, its holder alive");
     put_file(net, TG_BACKPACK_RADIO_NETWORK_STATE_FILE, "state=up\npid=1\nstart=1\n");
     CHECK(!owner_network(run), "what a holder long gone left");
+    path_of(p, sizeof p, net, TG_BACKPACK_RADIO_NETWORK_STATE_FILE);
+    unlink(p);
+    CHECK(symlink(p, p) == 0 && owner_network(run), "a state that cannot be read is not a free radio");
+    unlink(p);
 }
 
 /* The chip's packet memory, as far as it was found there */
