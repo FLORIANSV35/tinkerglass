@@ -336,6 +336,25 @@ test("up waits for the ELRS Backpack to give the radio back, and refuses while i
   assert.deepEqual(commands(kept), []);
 });
 
+// the Backpack marks its lock file with the boot's id while the driver is its copy
+test("up refuses a radio the ELRS Backpack did not give back, until a reboot", () => {
+  const marked = (mark: string) => {
+    const e = fakeRoot({ conf: "mode=hotspot\n" });
+    const lock = join(e.root, device.paths.run, contract.wifi.backpack_lock);
+    const boot = join(e.root, contract.wifi.boot_id);
+    mkdirSync(dirname(lock), { recursive: true });
+    mkdirSync(dirname(boot), { recursive: true });
+    writeFileSync(boot, "this-boot\n");
+    writeFileSync(lock, mark);
+    return e;
+  };
+  const left = marked("this-boot\n");
+  assert.match(drive(left, "up")[0], /^rc=-3 the ELRS Backpack mod did not give the Wi-Fi driver back.*nothing was touched/);
+  assert.deepEqual(commands(left), []);
+  assert.match(drive(marked("an-earlier-boot\n"), "up")[0], /^rc=0 /);
+  assert.match(drive(marked(""), "up")[0], /^rc=0 /);
+});
+
 test("a zombie DJI hostapd no longer owns the radio", () => {
   const e = fakeRoot({ conf: "mode=hotspot\n", procs: { 321: { comm: "hostapd", start: 4242, state: "Z" } } });
   assert.match(drive(e, "up")[0], /^rc=0 /);

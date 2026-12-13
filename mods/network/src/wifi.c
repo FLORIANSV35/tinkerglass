@@ -27,7 +27,8 @@ static int refuse_if_taken(char *err, size_t n) {
 }
 
 /* The ELRS Backpack mod holds its lock while it listens with the radio, and lets go once it sees our state file say a
- * link starts (mods/backpack/src/owner.h). 0: it still holds it after handover_ms, or we are to stop */
+ * link starts (mods/backpack/src/owner.h). 0: it still holds it after handover_ms, or we are to stop. -1: it let go
+ * without giving the driver back (it crashed, or could not): the lock file still names this boot */
 static int backpack_done(void) {
     char p[NET_PATH_MAX];
     sys_path(p, sizeof p, "%s/" TG_WIFI_BACKPACK_LOCK, TG_PATH_RUN);
@@ -35,6 +36,11 @@ static int backpack_done(void) {
     for (long long end = sys_ms() + TG_WIFI_HANDOVER_MS; !done;) {
         done = flock(fd, LOCK_SH | LOCK_NB) == 0;
         if (done || sys_ms() >= end || sys_nap(100)) break;
+    }
+    if (done && fd >= 0) {
+        char id[64] = { 0 }, mark[64] = { 0 }, boot[NET_PATH_MAX];
+        sys_path(boot, sizeof boot, "%s", TG_WIFI_BOOT_ID);
+        if (sys_read(boot, id, sizeof id) > 0 && read(fd, mark, sizeof mark - 1) > 0 && !strcmp(id, mark)) done = -1;
     }
     if (fd >= 0) close(fd);
     return done;
@@ -59,9 +65,11 @@ int wifi_up(const net_cfg_t *c, const volatile sig_atomic_t *stop, net_addr_t *a
     daemons_stop(TG_WIFI_DOWN_MS);
     if (refuse_if_taken(err, n)) return NET_FAIL_BUSY;
     sys_stop_on(stop);
-    if (!backpack_done()) {
+    const int handover = backpack_done();
+    if (handover != 1) {
         sys_stop_on(NULL);
-        net_fail(err, n, "the ELRS Backpack mod still holds the radio: turn it off first (nothing was touched)");
+        net_fail(err, n, handover ? "the ELRS Backpack mod did not give the Wi-Fi driver back: switch it on and off again, or restart the goggles (nothing was touched)"
+                                  : "the ELRS Backpack mod still holds the radio: turn it off first (nothing was touched)");
         return NET_FAIL_BUSY;
     }
     int rc = bring_up(c, a, err, n);
