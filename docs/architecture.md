@@ -171,6 +171,13 @@ Result:
   status files once per `poll_ms`; only a change posts a new card to the UI thread, which replaces
   a disabled group (never focused, takes no keys) in the UI's root and restacks an open popup
   above it. It is hidden while an app holds the GUI lease or the UI is busy.
+  The overlay card is one mod's always-on picture in the same way, analog's reception HUD: the
+  mod holds `LOCK_EX` on `run/display/overlay.lock` and publishes `tg_popup.h` frames in
+  `run/display/overlay` (`tg_popup_write_card` takes pixels already premultiplied). The worker
+  posts each new frame to the UI thread, which keeps a disabled group in the root and copies only
+  the changed part. It goes while the GUI is hidden (a lease at alpha 0), the UI is busy or a
+  popup shows, and with the lock; a lease that shows the GUI, as analog's, keeps it. A new
+  placement is a new file renamed over the old one.
   Its `double_tap` setting (`doubletap.h`) turns off DJI's double tap that opens Real View. The
   tap is no button event: the MCU sends it on the bus (UI command set `0x53`, id `0x02`, key code
   10), and `UserInputManager::handleUserInput` in `libapp_util.so` calls
@@ -461,21 +468,24 @@ tinkerglass settings app, the web app's form for a mod's `config` stays as the f
 Implemented: `device/lib/ui` (`tg_ui.h`; a program opts in with `"use": ["ui"]`) and the
 settings app `core.settings` (More → tinkerglass, the only entry tinkerglass adds there, or LEFT
 on the home screen: core.display's console key). It is a
-console with a rail of five categories: Home (read-only status: cards, a row per mod that
-declares one, devices and viewers, recent errors: [mods.md](mods.md#home)), Apps (the mods' menu
-entries by their `kind`), Settings (a page per mod), Logs (tinkerglass.log and the logs mods
+console with a rail of four categories: Home (read-only status: cards, a row per mod that
+declares one, devices and viewers, recent errors: [mods.md](mods.md#home)), Mods (one row per mod;
+its page holds everything of it: first its menu entries by their `kind`, a switch or what starts its
+app, then its status card if its `page` block asks for one, its settings, and read-only the strings only the web app sets),
+Logs (tinkerglass.log and the logs mods
 declare, in Atkinson Hyperlegible Mono with INF/WRN/ERR badges, warnings and errors by default;
 three dropdowns pick the log, the level and the mod, Left/Right move between them and OK on a line
 shows it in full) and System (reboot, stop until reboot, off permanently: buttons that ask first).
 It opens on the rail at the last category. Up/Down stop at the ends. Right or OK enters a category
 that has a row to select (Home without errors has none); Left or Back returns to the rail; Back
-on the rail closes. In a mod's editor Left/Right adjust a field and Back returns to Settings.
+on the rail closes. The Mods list is in name order; a row only opens its page (Right or OK); on the page Left/Right
+adjust a field or flip the switch, and Back returns to the list.
 The rail's LIVE footer shows the mods that declare a `footer`. The host writes the
 settings schema into the installed version (`settings`). A setting marked `"live"` in `mod.json`
 is saved to `config/<id>.conf` as it changes and its mod notices the change itself, so a choice
 (a sound, a background, an OSD font) is heard or seen at once. The others are staged until Back or
 Apply; only pages with such settings have an Apply bar. On closing, the console requests a UI
-reload (`run/reload.req`, a flag any writer may set) if a staged write required one. What Apps
+reload (`run/reload.req`, a flag any writer may set) if a staged write required one. What a page
 starts after such a change would die with that reload, so it goes to the next UI instead: the
 console leaves tgd a request of its own (`run/launch.after-*`, one id per line) before the flag,
 tgd takes those requests with the reload and, once the new UI's loader reports every module

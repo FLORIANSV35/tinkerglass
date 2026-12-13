@@ -85,6 +85,8 @@
 #define TG_FILE_SCREENCAST_LOCK "bridge.lock"
 #define TG_FILE_POPUP "display/popup"
 #define TG_FILE_POPUP_LOCK "display/popup.lock"
+#define TG_FILE_OVERLAY "display/overlay"
+#define TG_FILE_OVERLAY_LOCK "display/overlay.lock"
 #define TG_FILE_UI_SOUND_SOCKET "display/ui-sound.sock"
 #define TG_FILE_UI_STATE "ui.state"
 #define TG_FILE_UI_STATE_REQ "ui.state.req"
@@ -164,6 +166,8 @@
 #define TG_LIMIT_LINK_LAUNCH_TAKE_MS 2000
 #define TG_LIMIT_LINK_READY_MAX_MS 30000
 #define TG_LIMIT_MENU_ENTRIES 32
+#define TG_LIMIT_SETTINGS_FIELDS 32
+#define TG_LIMIT_SETTINGS_STRINGS 6
 #define TG_LIMIT_POPUP_SLIDE_MS 220
 #define TG_LIMIT_ANALOG_SEARCH_FRESH_MIN 10
 

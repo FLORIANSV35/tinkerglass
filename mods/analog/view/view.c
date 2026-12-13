@@ -22,7 +22,6 @@
 #include <stdarg.h>
 #include <string.h>
 #include <sys/resource.h>
-#include <sys/stat.h>
 #include <time.h>
 #include <unistd.h>
 #include "antenna.h"
@@ -34,6 +33,7 @@
 #include "mrc4.h"
 #include "iqlp.h"
 #include "gain.h"
+#include "hud.h"
 #include "later.h"
 #include "pace.h"
 #include "picture.h"
@@ -41,6 +41,7 @@
 #include "scan.h"
 #include "screen.h"
 #include "service.h"
+#include "video.h"
 #include "tg_contract.h"
 
 
@@ -352,16 +353,8 @@ static void field_grow(int lines) {
 static int g_good, g_bad, g_chase = 1;
 static unsigned g_fields, g_synced;     /* since the start */
 
-/* As in an FM squelch: how many of the steps from sample to sample are longer than the video's
- * deviation allows (3.8 MHz). The line syncs cannot tell, the decoder finds about 200 a field in plain noise.
- * A recording with noise added in the receiver's 10 MHz: 0 % for a good picture, 7 % at 3 dB, 13 % at
- * 0 dB, where shapes can still be made out, 19 % at -3 dB, hardly anything; 28 % for noise alone. */
-#define NOISE_CLEAR 8           /* %, at most, with the line syncs */
-#define NOISE_ONLY  17
 static void noise(const uint8_t *ph, int n) {
-    unsigned k = 0;
-    for (int i = 1; i < n; i++) k += (uint8_t)(ph[i] - ph[i - 1] + 64) > 128;
-    V.jumps += k; V.steps += (unsigned)n;
+    V.jumps += noise_steps(ph, n); V.steps += (unsigned)n;
 }
 static uint64_t g_jumps, g_steps;       /* since the start, as g_fields */
 static unsigned g_lines;
@@ -383,8 +376,8 @@ static void field_end(uint64_t t_us) {
     }
     __atomic_store_n(&g_bad, clear ? 0 : g_bad + 1, __ATOMIC_RELAXED);
     __atomic_store_n(&g_good, clear ? g_good + 1 : 0, __ATOMIC_RELAXED);
-    g_fields++;
-    g_synced += (unsigned)clear;
+    __atomic_store_n(&g_fields, g_fields + 1, __ATOMIC_RELAXED);
+    __atomic_store_n(&g_synced, g_synced + (unsigned)clear, __ATOMIC_RELAXED);
     __atomic_store_n(&g_follow, g_chase && (g_good >= 10 || (g_follow && g_bad < 30)), __ATOMIC_RELAXED);
     if (V.f) {
         field_grow(V.f->h);
@@ -401,8 +394,9 @@ static void field_end(uint64_t t_us) {
 static FILE *g_file;                    /* a recording instead of the radio */
 static unsigned g_pairs[2];             /* two-antenna frames with one antenna, with two */
 static double g_antp[4];                /* all four combined: each antenna's power, summed over frames */
+static float g_antnow[4];               /* the same, smoothed (70 ms), for the HUD; atomic */
 #define BLOCKS 128u
-typedef struct { uint64_t t_us; double ideal; uint32_t lost, epoch; int n, ant; uint8_t ph[OFFSET_BLOCK]; } block_t;
+typedef struct { uint64_t t_us; double ideal; uint32_t lost, epoch; int n, ant, gain, led; uint8_t ph[OFFSET_BLOCK]; } block_t;
 static struct {
     pthread_mutex_t mu; pthread_cond_t cv;
     block_t b[BLOCKS];
@@ -413,6 +407,10 @@ static struct {
 } C = { .mu = PTHREAD_MUTEX_INITIALIZER, .cv = PTHREAD_COND_INITIALIZER };
 
 static int g_peak[4], g_ant;            /* by antenna; the one in use */
+/* The last frame's for the HUD, in one atomic word: peak, gain + 128 at bit 16, the antennas in it at bit 24. No lock: the
+ * HUD's thread is last in line for a core, and while it held one the radio's frames would wait for it. */
+static uint32_t g_heard;
+static int g_peak_gain[4];              /* the gain each peak was taken at (the cleaner's g_gain then) */
 
 /* No picture for a while: what was learnt of the offset may be noise */
 static void offset_doubt(void) {
@@ -423,7 +421,11 @@ static void offset_doubt(void) {
 static uint32_t g_epoch;
 
 static void block_done(block_t *b, uint64_t t_us) {
-    if (b->epoch != g_epoch) { g_epoch = b->epoch; offset_regain(); }
+    /* The radio's own small steps hardly move the offset (0.5 to 3.5 % over 40 dB, 2026-12-12), and learning it again at each
+     * of them would leave it unsettled */
+    static int at;
+    if (b->epoch != g_epoch && (!b->led || abs(b->gain - at) >= 6)) { at = b->gain; offset_regain(); }
+    g_epoch = b->epoch;
     const uint64_t t0 = now_us();
     float d[2];
     const int sure = g_file || __atomic_load_n(&g_good, __ATOMIC_RELAXED) >= SURE_AFTER;
@@ -447,6 +449,9 @@ static void block_done(block_t *b, uint64_t t_us) {
 static int g_mrc4_dc;
 static int g_lowpass;                   /* settings' channel_filter, atomic: read by the cleaner */
 
+static int g_gain, g_auto = 1;
+static uint32_t g_flags;                /* the stream's, IQP_F_* */
+
 /* A frame is a block: waiting for more would only add delay */
 static void clean(const radio_frame_t *r) {
     static uint8_t iq44[256];
@@ -456,6 +461,7 @@ static void clean(const radio_frame_t *r) {
     const uint8_t *src = r->u.bytes + sizeof r->u.h;
     block_t *b = &C.b[C.wr % BLOCKS];
     b->n = r->u.h.n; b->ant = (int)IQP_FMT_ANT(r->u.h.fmt); b->lost = lost; b->epoch = r->gain_epoch; b->ideal = skew_ideal(&g_skew);
+    b->gain = r->gain; b->led = r->led;
     lost = 0;
     if ((r->u.h.fmt & IQP_FMT_MASK) == IQP_FMT_IQ44) {
         if (!iq44[0]) iqp_build_iq44_lut(iq44);
@@ -474,6 +480,7 @@ static void clean(const radio_frame_t *r) {
         pthread_mutex_lock(&C.mu);
         for (int a = 0; a < 4; a++) g_antp[a] += m.p[a];
         pthread_mutex_unlock(&C.mu);
+        for (int a = 0; a < 4; a++) { const float f = g_antnow[a] + (m.p[a] - g_antnow[a]) / 256; __atomic_store(&g_antnow[a], &f, __ATOMIC_RELAXED); }
         __atomic_fetch_add(&g_pairs[1], 1u, __ATOMIC_RELAXED);
     } else if ((r->u.h.fmt & IQP_FMT_MASK) == IQP_FMT_PH8X2) {
         static pair_t pair; static uint8_t lut[IQP_LUT_SIZE]; static int built;
@@ -535,9 +542,27 @@ static void report(double s) {
 uint64_t g_lost;
 static struct { uint32_t min, max, n; uint64_t sum; } g_level;     /* the frames' peak, full scale 2047 */
 
-static int g_gain, g_auto = 1;
-
-static void gain_follow(const struct iqp_frame_hdr *h) {
+#define GAIN_FAST_START 20              /* dB: a window with the external amplifiers on, which the radio can follow the level in */
+#define LED_AGAIN (GAIN_RATE / 20)      /* 50 ms: once it has followed it, its stopping means that a chip did not answer */
+#define LED_AFTER (GAIN_RATE / 2)       /* samples, 0.5 s: what the radio may take to find a window it can follow the level in */
+static void flight_log(const char *f, ...);
+static void gain_follow(const radio_frame_t *r) {
+    const struct iqp_frame_hdr *h = &r->u.h;
+    static int waited;
+    if (r->led) {
+        g_gain = r->gain;
+        waited = LED_AFTER - LED_AGAIN;
+        return;
+    }
+    if ((g_flags & IQP_F_FAST_GAIN) && waited <= LED_AFTER) {
+        if ((waited += h->n) <= LED_AFTER) return;
+        /* From here on gain.h. The radio's range is wider, and its registers are not what the window set */
+        const int max = (h->fmt & IQP_FMT_MASK) == IQP_FMT_IQ8X4 ? GAIN_MAX8 : GAIN_MAX;
+        g_gain = g_gain < GAIN_MIN ? GAIN_MIN : g_gain > max ? max : g_gain;
+        radio_gain_again(g_gain);
+        flight_log("the radio does not follow the level, the goggles do");
+        return;
+    }
     static gain_t k; static int begun;
     const int step = (h->fmt & IQP_FMT_MASK) == IQP_FMT_IQ8X4 ? 16 : 1;
     if (begun != step) { begun = step; gain_init_step(&k, step); }
@@ -572,6 +597,16 @@ static int replay(FILE *fp, radio_frame_t *r) {
     return 0;
 }
 
+static uint32_t heard(const radio_frame_t *r) {
+    const struct iqp_frame_hdr *h = &r->u.h;
+    const uint8_t *pl = r->u.bytes + sizeof *h;
+    const uint32_t fmt = h->fmt & IQP_FMT_MASK;
+    uint32_t ants = 1u << IQP_FMT_ANT(h->fmt);
+    if (fmt == IQP_FMT_IQ8X4) ants = 15u;
+    else if (fmt == IQP_FMT_PH8X2 && (pl[2] & IQP_PH8X2_PAIR)) ants |= 1u << (pl[0] & 3u);
+    return h->peak | (uint32_t)(hud_peak_gain(g_file != NULL, r->gain, g_gain) + 128) << 16 | ants << 24;
+}
+
 static void *cleaner(void *arg) {
     (void)arg;
     static radio_frame_t rec;
@@ -590,13 +625,15 @@ static void *cleaner(void *arg) {
             const uint32_t pk = r->u.h.peak;
             g_ant = (int)IQP_FMT_ANT(r->u.h.fmt);
             g_peak[g_ant] = (int)pk;
+            g_peak_gain[g_ant] = hud_peak_gain(g_file != NULL, r->gain, g_gain);   /* one pair, under C.mu */
             if (!g_level.n || pk < g_level.min) g_level.min = pk;
             if (pk > g_level.max) g_level.max = pk;
             g_level.sum += pk; g_level.n++;
         }
         pthread_mutex_unlock(&C.mu);
+        if (r->u.h.n) __atomic_store_n(&g_heard, heard(r), __ATOMIC_RELAXED);
         clock_frame(r);
-        if (!g_file && g_auto) gain_follow(&r->u.h);
+        if (!g_file && g_auto) gain_follow(r);
         clean(r);
         if (!g_file) radio_done();
     }
@@ -615,58 +652,61 @@ static int still_wanted(void) {
     return !g_exit;
 }
 
+/* the frames' peak (full scale 2047) less the gain it was taken at: not an RSSI */
+static int signal_db(int peak, int gain) {
+    return (int)lrint(20 * log10((peak < 1 ? 1 : peak) / 2047.0)) - gain - 30;
+}
+
+static int g_video = 1;                 /* status()'s verdict; atomic */
+
+/* For the HUD's thread, every 200 ms: the fields since its last look, as status() counts them */
+static void hud_sample(hud_in_t *in) {
+    static unsigned fields, synced;
+    const uint32_t w = __atomic_load_n(&g_heard, __ATOMIC_RELAXED);
+    in->ants = w >> 24;
+    for (int a = 0; a < 4; a++) __atomic_load(&g_antnow[a], &in->power[a], __ATOMIC_RELAXED);
+    /* the decoder counts both without a lock: one field apart at most, so the in-sync count is held to the fields' */
+    const unsigned f = __atomic_load_n(&g_fields, __ATOMIC_RELAXED), s = __atomic_load_n(&g_synced, __ATOMIC_RELAXED);
+    const unsigned n = f - fields, ok = s - synced < n ? s - synced : n;
+    fields = f; synced = s;
+    in->video = w ? __atomic_load_n(&g_video, __ATOMIC_RELAXED) : 0;
+    in->sync = n ? (int)(100 * ok / n) : 0;
+    in->signal_db = w ? signal_db((int)(w & 0xffffu), (int)(w >> 16 & 255u) - 128) : 0;
+    in->four = in->ants == 0x0fu;                   /* IQ8X4 carries all four */
+    in->channel = g_name;
+    in->bars_beside = PIC_W < TG_SCREEN_W;          /* black bars beside a 4:3 picture */
+}
+
 static void status(int mhz) {
-    static unsigned fields, synced, lines, none;
-    static int video = 1;
+    static unsigned fields, synced, lines, on_time, line_ctr;
+    static video_t v = VIDEO_INIT;
     static uint64_t jumps, steps;
     char t[256];
     pthread_mutex_lock(&C.mu);
-    const int peak = g_peak[g_ant];
+    const int peak = g_peak[g_ant], gain = g_peak_gain[g_ant];
     pthread_mutex_unlock(&C.mu);
     const unsigned n = g_fields - fields, ok = g_synced - synced;
     fields = g_fields; synced = g_synced;
     const uint64_t s = g_steps - steps;
     const unsigned pct = s ? (unsigned)((g_jumps - jumps) * 100 / s) : 0, l = n ? (g_lines - lines) / n : 0;
-    jumps = g_jumps; steps = g_steps; lines = g_lines;
-    /* no noise and no lines either: a carrier without video, or the receiver's own offset */
-    none = g_fields >= 60 && (pct >= NOISE_ONLY || l < 60) ? none + 1 : 0;     /* the first second is for locking */
-    if (none >= 2) video = 0;
-    else if (ok * 4 > n) video = 1;     /* the noise alone goes up and down while the gain finds its place */
-    snprintf(t, sizeof t, "state=viewing\nlink=%d\nvideo=%d\nnoise=%u\nsync=%u\nsignal_db=%d\nchannel=%s\nfreq_mhz=%d\nstandard=%s\n",
-             ok * 2 > n, video, pct, n ? 100 * ok / n : 0, (int)lrint(20 * log10((peak < 1 ? 1 : peak) / 2047.0)) - g_gain - 30, g_name, mhz,
+    const unsigned all = D.line_ctr - line_ctr, kept = all ? (D.hsync_on_time - on_time) * 100 / all : 0;
+    jumps = g_jumps; steps = g_steps; lines = g_lines; line_ctr = D.line_ctr; on_time = D.hsync_on_time;
+    const video_second_t sec = { .fields = n, .clear = ok, .noise = pct, .syncs = l, .on_time = kept };
+    const int locking = g_fields < 60, video = video_next(&v, &sec, locking), link = video_link(&sec, locking);
+    __atomic_store_n(&g_video, video, __ATOMIC_RELAXED);
+    snprintf(t, sizeof t, "state=viewing\nlink=%d\nvideo=%d\nnoise=%u\nsync=%u\nlines=%u\nsignal_db=%d\nchannel=%s\nfreq_mhz=%d\nstandard=%s\n",
+             link, video, pct, n ? 100 * ok / n : 0, kept, signal_db(peak, gain), g_name, mhz,
              D.out_h == 288 ? "PAL" : "NTSC");
     /* It is on flash: at once when something changed, else every 3 s (the service waits 6) */
     static int was = -1, same;
-    const int now = (ok * 2 > n) | video << 1 | (D.out_h == 288) << 2;
+    const int now = link | video << 1 | (D.out_h == 288) << 2;
     if (g_fields >= 60 && now == was && ++same < 3) return;
     if (later(LATER_STATUS, g_status, t)) { was = now; same = 0; }
 }
 
-/* After a video from the Album or the channel list the picture begins anew, but the quad is where it was: with the gain it
- * had there is nothing to clip. Not after a picture that was lost: that gain is for noise. */
-#define GAIN_FRESH 120                  /* s */
 static void beside_status(char *out, size_t n, const char *name) {
     const char *e = g_status ? strrchr(g_status, '/') : NULL;
     snprintf(out, n, "%.*s%s", (int)(e ? e + 1 - g_status : 0), g_status ? g_status : "", name);
-}
-static void gain_read(int mhz) {
-    char path[300];
-    int gain, at;
-    struct stat st;
-    beside_status(path, sizeof path, "radio-gain");
-    FILE *f = fopen(path, "r");
-    if (!f) return;
-    if (fscanf(f, "mhz=%d gain=%d", &at, &gain) == 2 && at == mhz && gain >= GAIN_MIN && gain <= GAIN_MAX8 &&
-        !fstat(fileno(f), &st) && llabs((long long)time(NULL) - (long long)st.st_mtime) < GAIN_FRESH) g_gain = gain;
-    fclose(f);
-}
-static void gain_keep(int mhz) {
-    char path[300];
-    beside_status(path, sizeof path, "radio-gain");
-    FILE *f = __atomic_load_n(&g_good, __ATOMIC_RELAXED) >= 10 ? fopen(path, "w") : NULL;
-    if (!f) { unlink(path); return; }
-    fprintf(f, "mhz=%d gain=%d\n", mhz, g_gain);
-    fclose(f);
 }
 
 /* What a flight looked like, for reading afterwards (service.log is emptied when it grows): every 10 s the picture and
@@ -699,7 +739,6 @@ static void settings_fetch(void) {
     __atomic_store_n(&g_set_read, 1, __ATOMIC_RELEASE);
 }
 
-static uint32_t g_flags;
 static void flight_report(int mhz, uint64_t t, uint64_t start) {
     static uint64_t last, lost0, jumps0, steps0;
     static unsigned single0, pair0;
@@ -714,7 +753,7 @@ static void flight_report(int mhz, uint64_t t, uint64_t start) {
     const double s = (t - last) / 1e6;
     const unsigned f = V.fields - fields0;
     pthread_mutex_lock(&C.mu);
-    const int pk = g_peak[g_ant];
+    const int pk = g_peak[g_ant], pk_gain = g_peak_gain[g_ant];
     pthread_mutex_unlock(&C.mu);
     const double rate = RADIO_RATE * s;
     const unsigned one = __atomic_load_n(&g_pairs[0], __ATOMIC_RELAXED) - single0, two = __atomic_load_n(&g_pairs[1], __ATOMIC_RELAXED) - pair0;
@@ -728,7 +767,7 @@ static void flight_report(int mhz, uint64_t t, uint64_t start) {
     flight_log("t=%.0f %d MHz bw=%s fields/s=%.1f synced=%u%% noise=%.1f%% signal_db=%d gain=%d | lost: decoder %.2f%% ring %.2f%% "
                "pauses %u (%.0f ms) | gain changes %u, restarts %u | hook %.1f cycles/sample, usb %.1f | pairs %u%%%s",
                (t - start) / 1e6, mhz, (g_flags & IQP_F_BW(15)) == IQP_F_BW(5) ? "20" : "10", f / s, f ? (V.synced - synced0) * 100 / f : 0,
-               g_steps - steps0 ? (g_jumps - jumps0) * 100.0 / (g_steps - steps0) : 0, (int)lrint(20 * log10((pk < 1 ? 1 : pk) / 2047.0)) - g_gain - 30, g_gain,
+               g_steps - steps0 ? (g_jumps - jumps0) * 100.0 / (g_steps - steps0) : 0, signal_db(pk, pk_gain), pk_gain,
                (g_lost - lost0) * 100.0 / rate, (r.ring_lost - r0.ring_lost) * 100.0 / rate, r.pauses - r0.pauses, (r.paused - r0.paused) * 1000.0 / RADIO_RATE,
                r.gains - r0.gains, r.restarts - r0.restarts, r.packed - r0.packed ? (double)(r.pack_cycles - r0.pack_cycles) / (r.packed - r0.packed) : 0,
                r.packed - r0.packed ? (double)(r.usb_cycles - r0.usb_cycles) / (r.packed - r0.packed) : 0, one + two ? two * 100u / (one + two) : 0u, share);
@@ -776,7 +815,8 @@ int main(int argc, char **argv) {
     pthread_t th, cl, pa;
     if (file && !(g_file = fopen(file, "rb"))) { perror(file); return 1; }
     if (!file && radio_open() < 0) return 1;
-    if (!file && g_auto && g_status) gain_read(mhz);
+    const int fast = !file && g_auto && !fixed_flags;
+    if (fast) g_gain = GAIN_FAST_START;
     if (!file) radio_gain(g_gain);
     if (!file && radio_tune(mhz) < 0) { fprintf(stderr, "radio: cannot tune to %d MHz\n", mhz); goto out; }
     picture_init();
@@ -794,16 +834,19 @@ int main(int argc, char **argv) {
     if (pthread_create(&th, NULL, scaler, NULL) != 0) goto out;
     scaling = 1;
     if (later_start() < 0) goto out;
-    if (!fixed_flags) flags = (set.wide ? RADIO_FLAGS_20 : RADIO_FLAGS) | (set.combine == 2 ? IQP_F_FOUR : set.combine ? IQP_F_COMBINE : 0u);
+    if (!fixed_flags) flags = (set.wide ? RADIO_FLAGS_20 : RADIO_FLAGS) | (set.combine == 2 ? IQP_F_FOUR : set.combine ? IQP_F_COMBINE : 0u) | (fast ? IQP_F_FAST_GAIN : 0u);
     __atomic_store_n(&g_mrc4_dc, (flags & IQP_F_BW(15)) == IQP_F_BW(5) ? 3 : 2, __ATOMIC_RELAXED);
     g_flags = flags;
+    if (!file && g_status) hud_start(hud_sample, TG_PATH_CONFIG "/" SETTINGS_FILE);   /* before first_in_line: not real-time */
     if (!file && g_status) flight_log("picture starts: %s, %d MHz, %s MHz wide, gain %d", g_name, mhz, (flags & IQP_F_BW(15)) == IQP_F_BW(5) ? "20" : "10", g_gain);
     if (!file && g_status && (flags & (IQP_F_COMBINE | IQP_F_FOUR))) flight_log("antennas: %s combined", (flags & IQP_F_FOUR) ? "all four" : "the best two");
     if (!file && radio_start(antennas, flags) < 0) goto out;
     if (!file) {
-        /* The first stream after the radio's load can run at twice the rate asked for (10 MHz with four antennas, seen
-         * 2026-12-10): half of its samples are lost to the radio's ring. Started again, it runs right. */
-        for (const uint64_t t0 = now_us(); now_us() - t0 < 150000u;) if (radio_next(20)) radio_done();    /* not for the picture */
+        /* A stream in which the radio writes every sample twice loses half of them to its ring (seen 2026-12-10). The hook held a
+         * window from before the antennas' modes were evened out; it waits now (hook.c, WIN_PREPARED), and 18 of 18 fresh
+         * starts were right (2026-12-12). Kept for a cause not known yet: the log tells when it was needed. */
+        uint64_t from = now_us(), most = 2000000;       /* the first frame can take 0.6 s; then some requests' worth */
+        while (now_us() - from < most) if (radio_next(20)) { radio_done(); if (most > 80000) { from = now_us(); most = 80000; } }
         radio_stats_t rs;
         radio_stats(&rs);
         if (rs.packed && rs.ring_lost * 4 > rs.packed) {
@@ -865,8 +908,8 @@ out:
         pthread_mutex_lock(&G.mu); G.quit = 1; pthread_mutex_unlock(&G.mu);
         pthread_join(pa, NULL);
     }
+    hud_stop();
     later_stop();
-    if (cleaning && !file && g_auto && g_status) gain_keep(mhz);
     screen_close();
     radio_close();
     fflush(NULL);
