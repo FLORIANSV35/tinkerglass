@@ -332,7 +332,7 @@ test("up waits for the ELRS Backpack to give the radio back, and refuses while i
   const holder = holding(kept, 19);
   const [line] = drive(kept, "up");
   holder.kill();
-  assert.match(line, /^rc=-3 the ELRS Backpack mod still holds the radio.*nothing was touched/);
+  assert.match(line, /^rc=-5 the ELRS Backpack mod still holds the radio.*nothing was touched/);
   assert.deepEqual(commands(kept), []);
 });
 
@@ -349,7 +349,7 @@ test("up refuses a radio the ELRS Backpack did not give back, until a reboot", (
     return e;
   };
   const left = marked("this-boot\n");
-  assert.match(drive(left, "up")[0], /^rc=-3 the ELRS Backpack mod did not give the Wi-Fi driver back.*nothing was touched/);
+  assert.match(drive(left, "up")[0], /^rc=-5 the ELRS Backpack mod did not give the Wi-Fi driver back.*nothing was touched/);
   assert.deepEqual(commands(left), []);
   assert.match(drive(marked("an-earlier-boot\n"), "up")[0], /^rc=0 /);
   assert.match(drive(marked(""), "up")[0], /^rc=0 /);
@@ -860,6 +860,15 @@ test("Home status: a press that brings nothing up says why and what to do, until
   const dji = fakeRoot({ conf: "mode=hotspot\n", procs: { 321: "hostapd" } });
   assert.equal(cli(dji, "toggle").code, 1);
   assert.match(statusText(dji), /^tone=red\nvalue=DJI's Wi-Fi is on\ndetail=Turn the goggles' own Wi-Fi off first; nothing was touched\n/);
+
+  const left = fakeRoot({ conf: "mode=hotspot\n" });
+  const lock = join(left.root, device.paths.run, contract.wifi.backpack_lock), boot = join(left.root, contract.wifi.boot_id);
+  mkdirSync(dirname(lock), { recursive: true });
+  mkdirSync(dirname(boot), { recursive: true });
+  writeFileSync(boot, "this-boot\n");
+  writeFileSync(lock, "this-boot\n");
+  assert.equal(cli(left, "toggle").code, 1);
+  assert.match(statusText(left), /^tone=red\nvalue=ELRS Backpack has the Wi-Fi\ndetail=the ELRS Backpack mod did not give the Wi-Fi driver back/);
 });
 
 test("the failed starter still owns its reservation when it publishes the reason", async () => {

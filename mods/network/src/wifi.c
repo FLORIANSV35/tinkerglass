@@ -70,7 +70,7 @@ int wifi_up(const net_cfg_t *c, const volatile sig_atomic_t *stop, net_addr_t *a
         sys_stop_on(NULL);
         net_fail(err, n, handover ? "the ELRS Backpack mod did not give the Wi-Fi driver back: switch it on and off again, or restart the goggles (nothing was touched)"
                                   : "the ELRS Backpack mod still holds the radio: turn it off first (nothing was touched)");
-        return NET_FAIL_BUSY;
+        return NET_FAIL_BACKPACK;
     }
     int rc = bring_up(c, a, err, n);
     sys_stop_on(NULL);
