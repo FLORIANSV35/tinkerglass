@@ -286,13 +286,13 @@ static void sharing(const char *dir) {
     CHECK(owner_take(run) == -1, "not while another holds it");
     close(other);
     CHECK(owner_take(run) == 0, "then again");
-    CHECK(!owner_marked(), "nothing changed yet");
-    owner_mark(1);
+    CHECK(!*file(run, TG_BACKPACK_RADIO_LOCK_FILE), "nothing changed yet");
+    CHECK(owner_mark(1) == 0, "marked");
     owner_give();                               /* as a crash: the mark stays */
-    CHECK(owner_take(run) == 0 && owner_marked(), "the driver is still the copy");
-    owner_mark(0);
-    CHECK(!owner_marked() && !*file(run, TG_BACKPACK_RADIO_LOCK_FILE), "given back: no mark");
+    CHECK(*file(run, TG_BACKPACK_RADIO_LOCK_FILE) && owner_take(run) == 0, "the driver is still the copy");
+    CHECK(owner_mark(0) == 0 && !*file(run, TG_BACKPACK_RADIO_LOCK_FILE), "given back: no mark");
     owner_give();
+    CHECK(owner_mark(1) == -1, "not without the lock");
 
     path_of(state, sizeof state, net, TG_BACKPACK_RADIO_NETWORK_STATE_FILE);
     CHECK(!owner_network(run), "no state file: no link");

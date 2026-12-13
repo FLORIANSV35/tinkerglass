@@ -64,4 +64,5 @@ if it starts meanwhile, the mod stops listening and leaves the driver to it, the
 address. Turn the mod off before turning the goggles' Wi-Fi on.
 
 If the mod crashes, or cannot unload its copy, the Network mod refuses to start: switch the Backpack on and off
-again, or restart the goggles.
+again, or restart the goggles. Restart them too before uninstalling after such a crash: uninstalling forgets the mark
+and leaves the copy loaded.

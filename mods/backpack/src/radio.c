@@ -145,15 +145,18 @@ static int load(const char *run, char *err, size_t n) {
         if (g.had_stock && remove_module(TG_BACKPACK_RADIO_MODULE_NAME))
             snprintf(err, n, "cannot unload the Wi-Fi driver: %s", strerror(errno));
         else {
-            const int was = owner_marked();
-            owner_mark(1);                  /* before it is loaded: a crash from here on leaves the mark */
-            if (insert(copy, 0)) {
+            /* the mark before the copy, so that a crash from here on leaves it; no mark, no copy */
+            if (owner_mark(1))
+                snprintf(err, n, "cannot mark the radio as changed");
+            else if (insert(copy, 0))
                 snprintf(err, n, "the changed driver was refused: %s", strerror(errno));
-                owner_mark(was);
-                if (g.had_stock) insert(TG_BACKPACK_RADIO_MODULE, 1);
-            } else {
+            else {
                 g.loaded = 1;
                 rc = 0;
+            }
+            if (rc) {                       /* no copy is loaded: an earlier crash's went above */
+                owner_mark(0);
+                if (g.had_stock) insert(TG_BACKPACK_RADIO_MODULE, 1);
             }
         }
     }

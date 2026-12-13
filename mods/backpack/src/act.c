@@ -117,7 +117,12 @@ void act_channel(const char *dir, const msg_t_ *m, char *said, size_t n) {
         char line[96];
         const int k = snprintf(line, sizeof line, "set-mode analog band %c ch %d freq %d\n", m->band, m->channel + 1, m->mhz);
         const int fd = open(cmd, O_WRONLY | O_APPEND | O_CREAT | O_CLOEXEC, 0644);
-        sent = fd >= 0 && write(fd, line, (size_t)k) == k;
+        struct stat was;
+        if (fd >= 0 && fstat(fd, &was) == 0) {
+            sent = write(fd, line, (size_t)k) == k;
+            /* a part of a line would spoil the next one */
+            if (!sent && ftruncate(fd, was.st_size)) { /* the next try's line is then refused by analog */ }
+        }
         if (fd >= 0) close(fd);
     }
     close(lock);

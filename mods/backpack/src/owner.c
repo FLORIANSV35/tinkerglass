@@ -29,17 +29,12 @@ static size_t boot_id(char *out, size_t n) {
     return strlen(out);
 }
 
-void owner_mark(int changed) {
+int owner_mark(int changed) {
     char id[64];
-    if (g_lock < 0 || ftruncate(g_lock, 0)) return;
+    if (g_lock < 0 || ftruncate(g_lock, 0)) return -1;
+    if (!changed) return 0;
     const size_t n = boot_id(id, sizeof id);
-    if (changed && pwrite(g_lock, id, n, 0) != (ssize_t)n) { /* nothing else to tell it with */ }
-}
-
-int owner_marked(void) {
-    char id[64], was[64] = { 0 };
-    const size_t n = boot_id(id, sizeof id);
-    return g_lock >= 0 && n && pread(g_lock, was, sizeof was - 1, 0) == (ssize_t)n && !strcmp(id, was);
+    return n && pwrite(g_lock, id, n, 0) == (ssize_t)n ? 0 : -1;
 }
 
 void owner_give(void) {

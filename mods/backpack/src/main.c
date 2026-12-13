@@ -160,8 +160,12 @@ static void run(void) {
         if (due && now >= due) {
             due = 0;
             if (on("record")) {                 /* not turned off since it was asked */
-                if (act_record(TG_PATH_ANALOG_DIR, 0, said, sizeof said)) radio_rec = 1;
-                say("%s", said);
+                if (act_record(TG_PATH_ANALOG_DIR, 0, said, sizeof said)) due = now + TG_BACKPACK_RADIO_RETRY_MS;
+                else radio_rec = 0;
+                if (strcmp(said, last)) {
+                    say("%s", said);
+                    snprintf(last, sizeof last, "%s", said);
+                }
             }
         }
         if (*phrase && !open_ && failures < TG_BACKPACK_RADIO_TRIES && now >= retry) {
@@ -223,8 +227,13 @@ static void run(void) {
                     snprintf(said, sizeof said, "REC stops in %d s", m.delay_s);
                 } else {
                     due = 0;
-                    if (act_record(TG_PATH_ANALOG_DIR, m.record, said, sizeof said) && !m.record)
-                        radio_rec = 1;          /* the stop is still owed: the radio's next one tries again */
+                    if (act_record(TG_PATH_ANALOG_DIR, m.record, said, sizeof said)) {
+                        heard.kind = MSG_NONE;          /* the radio's repeat is another try */
+                        if (!m.record) {                /* a stop is owed: tried again without the radio too */
+                            radio_rec = 1;
+                            due = mono_ms() + TG_BACKPACK_RADIO_RETRY_MS;
+                        }
+                    }
                 }
             } else continue;
             if (strcmp(said, last)) {           /* the radio repeats itself */
