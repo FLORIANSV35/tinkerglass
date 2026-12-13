@@ -9,6 +9,7 @@
  *                   right into the one that is on the panel
  *   pacing thread   the panel's refresh, kept just behind those lines         pace.h
  *   writing thread  the status and other small files on flash                later.h
+ *   text            another mod's lines drawn over the picture               overlay.c
  *   display         VIDEO0 plane below the stock UI                          screen.c
  */
 #include <fcntl.h>
@@ -29,6 +30,7 @@
 #include "settings.h"
 #include "load.h"
 #include "offset.h"
+#include "overlay.h"
 #include "pair.h"
 #include "mrc4.h"
 #include "iqlp.h"
@@ -41,6 +43,7 @@
 #include "screen.h"
 #include "service.h"
 #include "video.h"
+#include "tg_analog_contract.h"
 #include "tg_contract.h"
 
 
@@ -197,6 +200,7 @@ static void *scaler(void *arg) {
 
         field_t *f = &P.f[i];
         picture_begin(&s, f);
+        overlay_update();
         screen_buf_t *b = NULL;
         int lines = 0, rows = 0, state;
         uint64_t busy = 0;
@@ -227,6 +231,7 @@ static void *scaler(void *arg) {
                     const int r = state == SHOW && l >= have ? PIC_H : picture_ready(&s, f, rows, l);
                     if (r > rows) {
                         picture_down(&s, f, b->y, b->uv, b->stride, rows, r);
+                        overlay_rows(b->y, b->uv, b->stride, rows, r);
                         if (chase) screen_rows(b, rows, r);
                         if (follow) {
                             const double t = (double)now_us();
@@ -780,7 +785,13 @@ int main(int argc, char **argv) {
     if (screen_open(PIC_W, PIC_H, still_wanted) < 0) goto out;
     show_black();
     int h, v;
-    if (g_status) beside_status(g_clock, sizeof g_clock, "radio-clock");
+    if (g_status) {
+        char text[300];
+        beside_status(g_clock, sizeof g_clock, "radio-clock");
+        beside_status(text, sizeof text, TG_ANALOG_OSD_FILE);
+        if (overlay_open(TG_PATH_CURRENT "/" TG_FILE_UI_FONTS "/osd.tgf", text))
+            fprintf(stderr, "overlay: no text over this picture\n");
+    }
     clock_read();
     pace_init(&G.p, skew_now(&g_skew));
     if ((G.on = g_chase && screen_timing(&h, &v) == 0)) { G.p.h = h; G.p.v = v; }

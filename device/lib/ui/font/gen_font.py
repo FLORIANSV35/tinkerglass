@@ -21,7 +21,8 @@ FACES = {"regular": ("AtkinsonHyperlegible-Regular.ttf", None), "bold": ("Atkins
          "mono": ("AtkinsonHyperlegibleMono.ttf", b"Regular")}
 # name -> (face, size in px)
 FONTS = {"body": ("regular", 34), "strong": ("bold", 34), "small": ("regular", 26), "title": ("bold", 52),
-         "mono": ("mono", 26)}
+         "mono": ("mono", 26),
+         "osd": ("mono", 42)}          # text over the analog picture (mods/analog/view/overlay.c)
 EXTRA = "·…–—‹›°×"
 CHARS = [chr(c) for c in range(32, 127)] + list(EXTRA)
 
