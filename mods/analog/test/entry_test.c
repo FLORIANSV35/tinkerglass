@@ -310,6 +310,10 @@ int main(void)
     CHECK(posted == -1, "no start while the last recording stops");
     rec.state = IDLE; auto_step(1, locked, 1, 0); run_queued();
     CHECK(rec.state == RECORDING, "but once it has");
+    rec.state = STOPPING; g_auto.armed = 0;
+    auto_step(1, locked, 0, 0);
+    CHECK(g_auto.armed == 1, "auto_rec turned off while it stops: armed again all the same");
+    rec.state = IDLE;
     auto_step(0, NULL, 1, 0);
     R.get = NULL; R.instance = NULL;
     H = was_host;
