@@ -54,6 +54,7 @@ are never modified, and one click puts the goggles back the way they were.
 | [Sounds](mods/sounds) | Customize the button clicks (soft clicks, chimes, bubbles, wood, tick, or off) and the buzzer volume, for the clicks only or for every sound including warnings *(experimental)*. |
 | [Aircraft List](mods/aircraft_list) | Hide aircraft you don't fly from the goggles' Select Aircraft list; pairing and switching stay as they are. |
 | [Analog FPV](mods/analog) | Analog 5.8 GHz video, received by the goggles' own radio: no receiver module, no PC *(experimental)*. |
+| [ELRS Backpack](mods/backpack) | An ExpressLRS radio sets the analog channel and starts the recording, and OSD messages show over the picture, all over the goggles' own Wi-Fi *(experimental)*. |
 | [template](mods/template) | Minimal starter template for authoring new mods. |
 | Core ([display](device/core/display), [menu](device/core/menu)) | Always installed: *More* menu integration, the console on joystick left from the home screen, UI-hide lease, and health monitoring. |
 
