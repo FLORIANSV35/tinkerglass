@@ -1,11 +1,11 @@
 // The text another mod leaves for the analog picture, drawn over it, on the host.
 // Run: pnpm test (or tsx --test mods/analog/test/overlay.test.ts)
 import assert from "node:assert/strict";
-import { execFileSync, spawnSync } from "node:child_process";
+import { spawnSync } from "node:child_process";
 import { rmSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { linuxC } from "../../../host/testing.ts";
+import { ccSanitized, linuxC } from "../../../host/testing.ts";
 import { tmpDir } from "../../../host/leftovers.ts";
 
 const { after, before, test } = linuxC;
@@ -14,8 +14,7 @@ const FONT = join(DIR, "../../../device/lib/ui/font/osd.tgf");
 const BIN = tmpDir("tg-overlay-");
 
 before(() => {
-  execFileSync("cc", ["-O1", "-Wall", "-Wextra", "-std=gnu11", "-fsanitize=address,undefined", "-fno-sanitize-recover=all",
-    "-o", join(BIN, "overlay_test"), join(DIR, "overlay_test.c")], { stdio: "inherit" });
+  ccSanitized(join(BIN, "overlay_test"), join(DIR, "overlay_test.c"), ["-O1", "-Wall", "-Wextra", "-std=gnu11"]);
 });
 after(() => rmSync(BIN, { recursive: true, force: true }));
 

@@ -447,12 +447,15 @@ static int g_coming;
  * (Back twice, view/quickkey.c) */
 static int rec_request(void)
 {
-    char v[8];
-    const int fd = open(g_rec_toggle, O_RDONLY | O_CLOEXEC);
+    char v[8], taken[sizeof g_rec_toggle + 8];
+    /* taken before it is read: a request that replaces it meanwhile is the next round's */
+    snprintf(taken, sizeof taken, "%s.taken", g_rec_toggle);
+    if (rename(g_rec_toggle, taken)) return REC_ASK_NONE;
+    const int fd = open(taken, O_RDONLY | O_CLOEXEC);
+    const ssize_t n = fd < 0 ? -1 : read(fd, v, sizeof v - 1);
+    if (fd >= 0) close(fd);
+    unlink(taken);
     if (fd < 0) return REC_ASK_NONE;
-    const ssize_t n = read(fd, v, sizeof v - 1);
-    close(fd);
-    unlink(g_rec_toggle);
     v[n > 0 ? n : 0] = 0;
     return !strcmp(v, "on") ? REC_ASK_START : !strcmp(v, "off") ? REC_ASK_STOP : REC_ASK_OTHER;
 }

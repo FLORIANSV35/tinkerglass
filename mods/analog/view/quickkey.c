@@ -82,7 +82,7 @@ static void toggle_recording(void)
 {
     char p[256];
     snprintf(p, sizeof p, "%s/" TG_REC_AUTO_TOGGLE_FILE, TG_PATH_ANALOG_DIR);
-    int fd = open(p, O_WRONLY | O_CREAT | O_CLOEXEC, 0644);
+    int fd = open(p, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);     /* not another's "on" or "off" */
     if (fd >= 0) close(fd);
     fprintf(stderr, "quickkey: Back twice: %s\n", fd >= 0 ? "record" : strerror(errno));
 }

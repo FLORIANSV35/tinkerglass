@@ -255,20 +255,26 @@ static int status_int(const char *status, const char *key)
 }
 
 static record_auto_t g_auto = { 1, 0, 0 };      /* the worker's */
+static int g_owed = -1;                          /* a start or stop said outright that the UI has not taken */
 
 static void auto_step(int analog, const char *status, int auto_on, int ask)
 {
     const int by_hand = __atomic_exchange_n(&g_by_hand, 0, __ATOMIC_ACQ_REL);
     const int stop_failed = __atomic_exchange_n(&g_stop_failed, 0, __ATOMIC_ACQ_REL);
     F_SET(g_auto_on, auto_on);
-    if (!analog) { g_auto = (record_auto_t){ 1, 0, 0 }; return; }
+    if (!analog) { g_auto = (record_auto_t){ 1, 0, 0 }; g_owed = -1; return; }
     if (stop_failed) { g_auto.mine = 1; g_auto.lost = 0; }        /* still ours: again after another lost_ms */
     if (by_hand) g_auto.mine = 0;            /* what runs now is the pilot's */
     if (ask) {
         g_auto.mine = 0;             /* by hand now */
         if (ask != REC_ASK_OTHER) g_auto.armed = 0;     /* a start or stop said outright: until the signal has been gone */
         const int want = ask == REC_ASK_START ? ASKED_START : ask == REC_ASK_STOP ? ASKED_STOP : WANT_OTHER;
-        stock_ui_post(apply_want, (void *)(intptr_t)want);
+        g_owed = -1;
+        if (stock_ui_post(apply_want, (void *)(intptr_t)want) < 0 && want != WANT_OTHER) g_owed = want;
+        return;
+    }
+    if (g_owed >= 0) {
+        if (stock_ui_post(apply_want, (void *)(intptr_t)g_owed) >= 0) g_owed = -1;
         return;
     }
     const int viewing = status && !strncmp(status, "state=viewing\n", 14);
@@ -375,13 +381,13 @@ static void retime_step(void *rm)
 
 void record_step(int analog, const char *status, int auto_on, int ask)
 {
-    auto_step(analog, status, auto_on, ask);
-    void *rm = manager();
     const char *standard = status ? strstr(status, "\nstandard=") : NULL;
     const int pal = standard && !strncmp(standard, "\nstandard=PAL\n", 14);
     if (standard) g_field = pal ? REC_FIELD_PAL : REC_FIELD_NTSC;
     if (!g_field) g_field = REC_FIELD_NTSC;
     F_SET(F.standard, analog && standard ? (pal ? RECORD_PAL : RECORD_NTSC) : 0);
+    auto_step(analog, status, auto_on, ask);        /* after the standard: a start it posts reads it */
+    void *rm = manager();
     if (rm) rate_step(rm);
     if (rm && F_GET(F.armed)) retime_step(rm);
     if (analog || !g_ours) return;

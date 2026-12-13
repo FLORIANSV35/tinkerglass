@@ -321,6 +321,11 @@ int main(void)
     posted = -1; auto_step(1, locked, 1, 0);
     CHECK(posted == -1 && rec.state == IDLE, "asked to stop with auto_rec on: nothing starts by itself on this signal");
     auto_step(0, NULL, 1, 0);
+    ui_missing = 1; auto_step(1, locked, 0, REC_ASK_START);
+    ui_missing = 0; auto_step(1, locked, 0, 0); run_queued();
+    CHECK(rec.state == RECORDING, "asked while the UI takes nothing: posted at the next round");
+    auto_step(1, locked, 0, REC_ASK_STOP); run_queued();
+    auto_step(0, NULL, 1, 0);
     R.get = NULL; R.instance = NULL;
     H = was_host;
 
