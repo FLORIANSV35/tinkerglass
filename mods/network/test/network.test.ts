@@ -353,6 +353,17 @@ test("up refuses a radio the ELRS Backpack did not give back, until a reboot", (
   assert.deepEqual(commands(left), []);
   assert.match(drive(marked("an-earlier-boot\n"), "up")[0], /^rc=0 /);
   assert.match(drive(marked(""), "up")[0], /^rc=0 /);
+
+  // what cannot be read says nothing was given back
+  const noBoot = marked("this-boot\n");
+  rmSync(join(noBoot.root, contract.wifi.boot_id));
+  assert.match(drive(noBoot, "up")[0], /^rc=-5 /);
+  const unreadable = marked("");
+  const lock = join(unreadable.root, device.paths.run, contract.wifi.backpack_lock);
+  rmSync(lock);
+  symlinkSync(lock, lock);                      // open fails, and not for want of a file
+  assert.match(drive(unreadable, "up")[0], /^rc=-5 /);
+  assert.deepEqual(commands(unreadable), []);
 });
 
 test("a zombie DJI hostapd no longer owns the radio", () => {

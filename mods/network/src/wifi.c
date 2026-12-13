@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /* The Wi-Fi link: the goggles' hotspot (ap) or a network they join (join). */
 #define _GNU_SOURCE
+#include <errno.h>
 #include <fcntl.h>
 #include <stdio.h>
 #include <string.h>
@@ -28,21 +29,24 @@ static int refuse_if_taken(char *err, size_t n) {
 
 /* The ELRS Backpack mod holds its lock while it listens with the radio, and lets go once it sees our state file say a
  * link starts (mods/backpack/src/owner.h). 0: it still holds it after handover_ms, or we are to stop. -1: it let go
- * without giving the driver back (it crashed, or could not): the lock file still names this boot */
+ * without giving the driver back (it crashed, or could not: the lock file still names this boot), or that cannot
+ * be told: only a lock file that is not there says the Backpack never had the radio */
 static int backpack_done(void) {
     char p[NET_PATH_MAX];
     sys_path(p, sizeof p, "%s/" TG_WIFI_BACKPACK_LOCK, TG_PATH_RUN);
-    int fd = open(p, O_RDONLY | O_CLOEXEC), done = fd < 0;
+    int fd = open(p, O_RDONLY | O_CLOEXEC), done = 0;
+    if (fd < 0) return errno == ENOENT ? 1 : -1;
     for (long long end = sys_ms() + TG_WIFI_HANDOVER_MS; !done;) {
         done = flock(fd, LOCK_SH | LOCK_NB) == 0;
         if (done || sys_ms() >= end || sys_nap(100)) break;
     }
-    if (done && fd >= 0) {
+    if (done) {
         char id[64] = { 0 }, mark[64] = { 0 }, boot[NET_PATH_MAX];
         sys_path(boot, sizeof boot, "%s", TG_WIFI_BOOT_ID);
-        if (sys_read(boot, id, sizeof id) > 0 && read(fd, mark, sizeof mark - 1) > 0 && !strcmp(id, mark)) done = -1;
+        const ssize_t n = read(fd, mark, sizeof mark - 1);
+        if (n < 0 || (n > 0 && (sys_read(boot, id, sizeof id) <= 0 || !strcmp(id, mark)))) done = -1;
     }
-    if (fd >= 0) close(fd);
+    close(fd);
     return done;
 }
 
