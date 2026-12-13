@@ -279,6 +279,7 @@ static void auto_step(int analog, const char *status, int auto_on, int ask)
     }
     const int viewing = status && !strncmp(status, "state=viewing\n", 14);
     const int s = state_of(manager());          /* the worker never makes DJI's RecordManager */
+    if (s == STOPPING) return;                  /* the press would drop a start: decided once it is idle */
     const int want = record_auto(&g_auto, auto_on, s == STARTING || s == RECORDING, viewing, viewing && status_int(status, "\nlink="),
                                  viewing && status_int(status, "\nvideo="),
                                  now_ns(CLOCK_MONOTONIC) / 1000000);

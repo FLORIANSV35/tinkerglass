@@ -326,6 +326,13 @@ int main(void)
     CHECK(rec.state == RECORDING, "asked while the UI takes nothing: posted at the next round");
     auto_step(1, locked, 0, REC_ASK_STOP); run_queued();
     auto_step(0, NULL, 1, 0);
+
+    rec.state = STOPPING;
+    posted = -1; auto_step(1, locked, 1, 0);
+    CHECK(posted == -1, "no start while the last recording stops");
+    rec.state = IDLE; auto_step(1, locked, 1, 0); run_queued();
+    CHECK(rec.state == RECORDING, "but once it has");
+    auto_step(0, NULL, 1, 0);
     R.get = NULL; R.instance = NULL;
     H = was_host;
 
