@@ -24,6 +24,7 @@
 #ifndef _GNU_SOURCE
 #define _GNU_SOURCE
 #endif
+#include <errno.h>
 #include <fcntl.h>
 #include <pthread.h>
 #include <stdint.h>
@@ -450,12 +451,12 @@ static int rec_request(void)
     char v[8], taken[sizeof g_rec_toggle + 8];
     /* taken before it is read: a request that replaces it meanwhile is the next round's */
     snprintf(taken, sizeof taken, "%s.taken", g_rec_toggle);
-    if (rename(g_rec_toggle, taken)) return REC_ASK_NONE;
+    if (rename(g_rec_toggle, taken) && errno != ENOENT) return REC_ASK_NONE;
     const int fd = open(taken, O_RDONLY | O_CLOEXEC);
-    const ssize_t n = fd < 0 ? -1 : read(fd, v, sizeof v - 1);
-    if (fd >= 0) close(fd);
+    if (fd < 0) return REC_ASK_NONE;    /* none, or one that cannot be read yet: kept, unless a newer replaces it */
+    const ssize_t n = read(fd, v, sizeof v - 1);
+    close(fd);
     unlink(taken);
-    if (fd < 0) return REC_ASK_NONE;
     v[n > 0 ? n : 0] = 0;
     return !strcmp(v, "on") ? REC_ASK_START : !strcmp(v, "off") ? REC_ASK_STOP : REC_ASK_OTHER;
 }
@@ -592,6 +593,9 @@ int analog_entry_start(const tg_host *host)
     unlink(g_flying);
     unlink(g_leave);      /* a marker from a UI that died unclaimed is stale */
     unlink(g_rec_toggle);
+    char taken[sizeof g_rec_toggle + 8];
+    snprintf(taken, sizeof taken, "%s.taken", g_rec_toggle);
+    unlink(taken);
     pthread_t th;
     pthread_attr_t a;
     pthread_attr_init(&a);
