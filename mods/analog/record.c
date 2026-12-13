@@ -270,10 +270,13 @@ static void auto_step(int analog, const char *status, int auto_on, int ask)
         if (ask != REC_ASK_OTHER) g_auto.armed = 0;     /* a start or stop said outright: until the signal has been gone */
         const int want = ask == REC_ASK_START ? ASKED_START : ask == REC_ASK_STOP ? ASKED_STOP : WANT_OTHER;
         g_owed = -1;
-        if (stock_ui_post(apply_want, (void *)(intptr_t)want) < 0 && want != WANT_OTHER) g_owed = want;
+        /* a press while the recorder stops drops a start: it waits */
+        const int held = want == ASKED_START && state_of(manager()) == STOPPING;
+        if (held || (stock_ui_post(apply_want, (void *)(intptr_t)want) < 0 && want != WANT_OTHER)) g_owed = want;
         return;
     }
     if (g_owed >= 0) {
+        if (g_owed == ASKED_START && state_of(manager()) == STOPPING) return;
         if (stock_ui_post(apply_want, (void *)(intptr_t)g_owed) >= 0) g_owed = -1;
         return;
     }

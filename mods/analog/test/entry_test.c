@@ -333,6 +333,14 @@ int main(void)
     rec.state = IDLE; auto_step(1, locked, 1, 0); run_queued();
     CHECK(rec.state == RECORDING, "but once it has");
     auto_step(0, NULL, 1, 0);
+    rec.state = STOPPING;
+    queued = NULL; auto_step(1, locked, 0, REC_ASK_START);
+    auto_step(1, locked, 0, 0);
+    CHECK(queued == NULL, "asked to start while the last recording stops: held");
+    rec.state = IDLE; auto_step(1, locked, 0, 0); run_queued();
+    CHECK(rec.state == RECORDING, "and posted once it has");
+    auto_step(1, locked, 0, REC_ASK_STOP); run_queued();
+    auto_step(0, NULL, 1, 0);
     R.get = NULL; R.instance = NULL;
     H = was_host;
 
