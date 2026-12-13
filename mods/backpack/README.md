@@ -8,8 +8,8 @@ radio (TX backpack) ))) ESP-NOW ))) goggles' Wi-Fi ─► backpack ─► Analog
 ```
 
 Status: **alpha.** On goggles (firmware 01.00.1600), the channel change and the recording from a radio work, and a
-race timer's OSD messages show on the picture and in the recording. Not yet checked: long bursts of OSD lines, after a power cycle, over a
-long session, and handing the radio to the Network mod or DJI's Wi-Fi.
+race timer's OSD messages show on the picture and in the recording, and the radio changes hands with the Network mod
+and back. Not yet checked: long bursts of OSD lines, after a power cycle, over a long session, and DJI's own Wi-Fi.
 
 ## Using it
 
