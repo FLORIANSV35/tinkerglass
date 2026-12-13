@@ -24,7 +24,22 @@ int stock_ui_flying(void) { return 0; }
 void stock_ui_set(int analog, int connecting, const char *message) { (void)analog; (void)connecting; (void)message; }
 void stock_ui_refuse_later(const char *why) { (void)why; }
 static int posted = -1;
-int stock_ui_post(void (*fn)(void *), void *arg) { (void)fn; posted = (int)(intptr_t)arg; return 0; }
+static void (*queued)(void *);
+static void *queued_arg;
+static int ui_missing;
+int stock_ui_post(void (*fn)(void *), void *arg)
+{
+    if (ui_missing) return -1;
+    queued = fn; queued_arg = arg; posted = (int)(intptr_t)arg;
+    return 0;
+}
+static void run_queued(void) { void (*fn)(void *) = queued; queued = NULL; if (fn) fn(queued_arg); }
+/* DJI's recorder: `state` as media_rec_record_status_e numbers it */
+static struct { int state, stops, refuse_stop; } rec = { 1, 0, 0 };
+static void *rec_get(void) { return &rec; }
+static int rec_start(void *m) { (void)m; rec.state = 3; return 0; }
+static int rec_stop(void *m) { (void)m; rec.stops++; if (rec.refuse_stop) return -1; rec.state = 1; return 0; }
+static int rec_state(void *m) { (void)m; return rec.state; }
 static const char *fake_auto_rec = "0";
 static int fake_cfg_get(const char *mod, const char *key, char *out, int n)
 {
@@ -220,26 +235,26 @@ int main(void)
 
     /* ---- auto recording ---- */
     record_auto_t a = { 1, 0, 0 };
-    CHECK(record_auto(&a, 0, 0, 1, 1, 100, 1, 1000) == -1, "off: nothing");
-    CHECK(record_auto(&a, 1, 0, 1, 0, 40, 1, 2000) == -1, "no lock yet");
-    CHECK(record_auto(&a, 1, 0, 1, 1, 100, 1, 3000) == 1, "locked: start");
-    CHECK(record_auto(&a, 1, 1, 1, 0, 0, 0, 4000) == -1 && record_auto(&a, 1, 1, 1, 0, 0, 0, 8999) == -1, "lost under 5 s: kept");
-    CHECK(record_auto(&a, 1, 1, 1, 1, 90, 1, 9000) == -1 && record_auto(&a, 1, 1, 1, 0, 0, 0, 10000) == -1, "back, and lost again");
-    CHECK(record_auto(&a, 1, 1, 1, 0, 0, 0, 14999) == -1 && record_auto(&a, 1, 1, 1, 0, 0, 0, 15000) == 0, "5 s gone: stop");
-    CHECK(record_auto(&a, 1, 0, 1, 1, 100, 1, 16000) == 1, "the signal back: a new one");
+    CHECK(record_auto(&a, 0, 0, 1, 1, 1, 1000) == -1, "off: nothing");
+    CHECK(record_auto(&a, 1, 0, 1, 0, 1, 2000) == -1, "no lock yet");
+    CHECK(record_auto(&a, 1, 0, 1, 1, 1, 3000) == 1, "locked: start");
+    CHECK(record_auto(&a, 1, 1, 1, 0, 0, 4000) == -1 && record_auto(&a, 1, 1, 1, 0, 0, 8999) == -1, "lost under 5 s: kept");
+    CHECK(record_auto(&a, 1, 1, 1, 1, 1, 9000) == -1 && record_auto(&a, 1, 1, 1, 0, 0, 10000) == -1, "back, and lost again");
+    CHECK(record_auto(&a, 1, 1, 1, 0, 0, 14999) == -1 && record_auto(&a, 1, 1, 1, 0, 0, 15000) == 0, "5 s gone: stop");
+    CHECK(record_auto(&a, 1, 0, 1, 1, 1, 16000) == 1, "the signal back: a new one");
     a.mine = 0;                 /* stopped by hand */
-    CHECK(record_auto(&a, 1, 0, 1, 1, 100, 1, 17000) == -1, "stays stopped while locked");
-    record_auto(&a, 1, 0, 1, 0, 0, 0, 18000);
-    record_auto(&a, 1, 0, 1, 0, 0, 0, 23000);
-    CHECK(record_auto(&a, 1, 0, 1, 1, 100, 1, 24000) == 1, "until the signal has been gone");
+    CHECK(record_auto(&a, 1, 0, 1, 1, 1, 17000) == -1, "stays stopped while locked");
+    record_auto(&a, 1, 0, 1, 0, 0, 18000);
+    record_auto(&a, 1, 0, 1, 0, 0, 23000);
+    CHECK(record_auto(&a, 1, 0, 1, 1, 1, 24000) == 1, "until the signal has been gone");
     a = (record_auto_t){ 1, 0, 0 };
-    CHECK(record_auto(&a, 1, 1, 1, 1, 100, 1, 1000) == -1 && record_auto(&a, 1, 1, 1, 0, 0, 0, 2000) == -1 &&
-          record_auto(&a, 1, 1, 1, 0, 0, 0, 9000) == -1, "one started by hand is never stopped");
+    CHECK(record_auto(&a, 1, 1, 1, 1, 1, 1000) == -1 && record_auto(&a, 1, 1, 1, 0, 0, 2000) == -1 &&
+          record_auto(&a, 1, 1, 1, 0, 0, 9000) == -1, "one started by hand is never stopped");
     a = (record_auto_t){ 1, 0, 0 };
-    record_auto(&a, 1, 0, 1, 1, 100, 1, 1000);
-    record_auto(&a, 1, 1, 1, 0, 0, 1, 2000);
-    CHECK(record_auto(&a, 1, 1, 1, 0, 0, 1, 60000) == -1, "a weak picture without a lock is still recorded");
-    CHECK(record_auto(&a, 1, 1, 0, 0, 0, 0, 61000) == 0, "no picture at all, the Album: stop");
+    record_auto(&a, 1, 0, 1, 1, 1, 1000);
+    record_auto(&a, 1, 1, 1, 0, 1, 2000);
+    CHECK(record_auto(&a, 1, 1, 1, 0, 1, 60000) == -1, "a weak picture without a lock is still recorded");
+    CHECK(record_auto(&a, 1, 1, 0, 0, 0, 61000) == 0, "no picture at all, the Album: stop");
 
     /* ---- auto recording, from the setting and analog.status to the press asked of the UI ---- */
     static tg_host host;
@@ -258,6 +273,39 @@ int main(void)
     auto_step(1, locked, 1, 1);
     CHECK(posted == 2, "Back twice: the other state asked");
     auto_step(0, NULL, 1, 0);
+
+    /* ---- what the pilot did in between, and what the UI or the recorder refused ---- */
+    static const char gone[] = "state=viewing\nlink=0\nvideo=0\nnoise=100\nsync=3\n";
+    static void *instance;
+    instance = &rec;
+    R.get = rec_get; R.start = rec_start; R.stop = rec_stop; R.state = rec_state; R.instance = &instance;
+
+    auto_step(1, locked, 1, 0); run_queued();
+    CHECK(rec.state == RECORDING, "by itself: recording");
+    record_press(BY_QUICK_BAR, 0); record_press(BY_QUICK_BAR, 0);      /* the pilot stops it and starts another */
+    CHECK(rec.state == RECORDING, "the pilot's own now");
+    auto_step(1, gone, 1, 0); g_auto.lost = 1; posted = -1; auto_step(1, gone, 1, 0);
+    CHECK(posted == -1, "not stopped when the signal goes");
+    CHECK(g_auto.armed == 1 && g_auto.mine == 0, "ready for the next lock");
+
+    record_press(BY_QUICK_BAR, 0); auto_step(0, NULL, 1, 0);
+    ui_missing = 1; posted = -1; auto_step(1, locked, 1, 0);
+    ui_missing = 0; auto_step(1, locked, 1, 0);
+    CHECK(posted == 1, "a start the UI could not take is asked again");
+
+    rec.stops = 0; auto_step(1, locked, 0, 0); run_queued();
+    CHECK(rec.state == IDLE, "the setting turned off before the UI ran it: nothing starts");
+
+    auto_step(0, NULL, 1, 0); auto_step(1, locked, 1, 0); run_queued();
+    rec.refuse_stop = 1;
+    auto_step(1, gone, 1, 0); g_auto.lost = 1; auto_step(1, gone, 1, 0); run_queued();
+    CHECK(rec.state == RECORDING && rec.stops == 1, "the recorder refuses to stop");
+    rec.refuse_stop = 0; posted = -1; auto_step(1, gone, 1, 0);
+    CHECK(posted == -1, "not asked again at once");
+    g_auto.lost = 1; auto_step(1, gone, 1, 0); run_queued();
+    CHECK(rec.state == IDLE && rec.stops == 2, "but after another while");
+    auto_step(0, NULL, 1, 0);
+    R.get = NULL; R.instance = NULL;
     H = was_host;
 
     /* ---- the record button ---- */

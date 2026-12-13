@@ -8,7 +8,7 @@
 static inline int quickkey_twice(long long *first, long long now, int taken, int window)
 {
     if (taken) { *first = 0; return 0; }
-    if (*first && now - *first <= window) { *first = 0; return 1; }
+    if (*first && now >= *first && now - *first <= window) { *first = 0; return 1; }
     *first = now;
     return 0;
 }

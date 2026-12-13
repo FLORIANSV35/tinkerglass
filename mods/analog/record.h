@@ -20,7 +20,7 @@ int record_wanted(int trigger, int long_press, int running);
 /* Auto recording (the setting auto_rec). Zeroed but `armed` 1 to begin with. `on`: the setting; `running`: the recorder
  * records; the rest is analog.status, `viewing` for a picture. 1: start one, 0: stop the one it started, -1: nothing */
 typedef struct { int armed, mine; long long lost; } record_auto_t;
-int record_auto(record_auto_t *a, int on, int running, int viewing, int link, int sync, int video, long long now_ms);
+int record_auto(record_auto_t *a, int on, int running, int viewing, int link, int video, long long now_ms);
 
 /* The time between a recording's frames: a whole number of camera fields (`field` s) that makes `frames` last `wall` s,
  * within the contract's slack (the start's and the stop's delay); 0 when too short or none does */
