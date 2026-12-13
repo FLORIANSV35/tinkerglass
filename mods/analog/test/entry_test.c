@@ -305,6 +305,12 @@ int main(void)
     g_auto.lost = 1; auto_step(1, gone, 1, 0); run_queued();
     CHECK(rec.state == IDLE && rec.stops == 2, "but after another while");
     auto_step(0, NULL, 1, 0);
+    rec.state = STOPPING;
+    posted = -1; auto_step(1, locked, 1, 0);
+    CHECK(posted == -1, "no start while the last recording stops");
+    rec.state = IDLE; auto_step(1, locked, 1, 0); run_queued();
+    CHECK(rec.state == RECORDING, "but once it has");
+    auto_step(0, NULL, 1, 0);
     R.get = NULL; R.instance = NULL;
     H = was_host;
 
