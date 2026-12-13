@@ -305,6 +305,22 @@ int main(void)
     g_auto.lost = 1; auto_step(1, gone, 1, 0); run_queued();
     CHECK(rec.state == IDLE && rec.stops == 2, "but after another while");
     auto_step(0, NULL, 1, 0);
+
+    /* ---- a start or a stop asked outright (the ELRS backpack's DVR switch) ---- */
+    rec.state = IDLE;
+    auto_step(1, locked, 0, REC_ASK_START); run_queued();
+    CHECK(rec.state == RECORDING, "asked: starts with auto_rec off");
+    auto_step(1, locked, 0, REC_ASK_START); run_queued();
+    CHECK(rec.state == RECORDING, "asked again: keeps running");
+    auto_step(1, locked, 0, REC_ASK_STOP); run_queued();
+    CHECK(rec.state == IDLE, "asked: stops");
+    auto_step(1, locked, 0, REC_ASK_STOP); run_queued();
+    CHECK(rec.state == IDLE, "asked again: stays stopped");
+    auto_step(0, NULL, 1, 0);
+    auto_step(1, locked, 1, REC_ASK_STOP); run_queued();
+    posted = -1; auto_step(1, locked, 1, 0);
+    CHECK(posted == -1 && rec.state == IDLE, "asked to stop with auto_rec on: nothing starts by itself on this signal");
+    auto_step(0, NULL, 1, 0);
     R.get = NULL; R.instance = NULL;
     H = was_host;
 

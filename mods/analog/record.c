@@ -230,7 +230,8 @@ int record_press(int trigger, int long_press)
     return mine;
 }
 
-enum { WANT_STOP, WANT_START, WANT_OTHER };
+/* WANT_STOP and WANT_START are auto recording's own, ASKED_* what the request file said */
+enum { WANT_STOP, WANT_START, WANT_OTHER, ASKED_STOP, ASKED_START };
 
 /* UI thread, as DJI's own buttons start and stop theirs */
 static void apply_want(void *arg)
@@ -238,6 +239,10 @@ static void apply_want(void *arg)
     const int want = (int)(intptr_t)arg;
     int did = 0;
     if (want == WANT_OTHER) { record_press(RECORD_BY_QUICK_BAR, 0); return; }
+    if (want == ASKED_START || want == ASKED_STOP) {        /* whatever auto_rec says */
+        if (record_runs() != (want == ASKED_START)) press(RECORD_BY_QUICK_BAR, 0, &did);
+        return;
+    }
     if (record_runs() == want || (want == WANT_START && !F_GET(g_auto_on))) return;      /* turned off meanwhile */
     press(RECORD_BY_QUICK_BAR, 0, &did);
     if (did && want == WANT_STOP) F_SET(g_stop_failed, 1);
@@ -251,7 +256,7 @@ static int status_int(const char *status, const char *key)
 
 static record_auto_t g_auto = { 1, 0, 0 };      /* the worker's */
 
-static void auto_step(int analog, const char *status, int auto_on, int toggle)
+static void auto_step(int analog, const char *status, int auto_on, int ask)
 {
     const int by_hand = __atomic_exchange_n(&g_by_hand, 0, __ATOMIC_ACQ_REL);
     const int stop_failed = __atomic_exchange_n(&g_stop_failed, 0, __ATOMIC_ACQ_REL);
@@ -259,9 +264,11 @@ static void auto_step(int analog, const char *status, int auto_on, int toggle)
     if (!analog) { g_auto = (record_auto_t){ 1, 0, 0 }; return; }
     if (stop_failed) { g_auto.mine = 1; g_auto.lost = 0; }        /* still ours: again after another lost_ms */
     if (by_hand) g_auto.mine = 0;            /* what runs now is the pilot's */
-    if (toggle) {
+    if (ask) {
         g_auto.mine = 0;             /* by hand now */
-        stock_ui_post(apply_want, (void *)(intptr_t)WANT_OTHER);
+        if (ask != REC_ASK_OTHER) g_auto.armed = 0;     /* a start or stop said outright: until the signal has been gone */
+        const int want = ask == REC_ASK_START ? ASKED_START : ask == REC_ASK_STOP ? ASKED_STOP : WANT_OTHER;
+        stock_ui_post(apply_want, (void *)(intptr_t)want);
         return;
     }
     const int viewing = status && !strncmp(status, "state=viewing\n", 14);
@@ -366,9 +373,9 @@ static void retime_step(void *rm)
     }
 }
 
-void record_step(int analog, const char *status, int auto_on, int toggle)
+void record_step(int analog, const char *status, int auto_on, int ask)
 {
-    auto_step(analog, status, auto_on, toggle);
+    auto_step(analog, status, auto_on, ask);
     void *rm = manager();
     const char *standard = status ? strstr(status, "\nstandard=") : NULL;
     const int pal = standard && !strncmp(standard, "\nstandard=PAL\n", 14);

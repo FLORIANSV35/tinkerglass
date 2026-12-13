@@ -443,6 +443,20 @@ static void no_signal(const char *status, char *out, size_t n)
  * left, in case it never does. */
 static int g_coming;
 
+/* The request file, consumed: "on" and "off" (mods/backpack), anything else the other of what the recorder does
+ * (Back twice, view/quickkey.c) */
+static int rec_request(void)
+{
+    char v[8];
+    const int fd = open(g_rec_toggle, O_RDONLY | O_CLOEXEC);
+    if (fd < 0) return REC_ASK_NONE;
+    const ssize_t n = read(fd, v, sizeof v - 1);
+    close(fd);
+    unlink(g_rec_toggle);
+    v[n > 0 ? n : 0] = 0;
+    return !strcmp(v, "on") ? REC_ASK_START : !strcmp(v, "off") ? REC_ASK_STOP : REC_ASK_OTHER;
+}
+
 /* The mod's setting, which is not in the file the channel is remembered in */
 static int auto_rec_on(void)
 {
@@ -462,8 +476,7 @@ static void stock_ui_step(void)
     }
     if (g_coming > 0) g_coming--;
     stock_ui_set(on || g_coming > 0, connecting, msg);
-    const int toggle = unlink(g_rec_toggle) == 0;
-    record_step(on, have ? status : NULL, auto_rec_on(), toggle);
+    record_step(on, have ? status : NULL, auto_rec_on(), rec_request());
 }
 
 static void home_step(void)

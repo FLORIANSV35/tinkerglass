@@ -10,9 +10,11 @@ void record_start(const tg_host *host);         /* after the build check */
 int record_runs(void);                          /* any thread */
 int record_press(int trigger, int long_press);  /* any thread, while analog; 0: not ours */
 #define RECORD_BY_QUICK_BAR 1
+/* What the request file asks: nothing, the other of what the recorder does (Back twice), a start, a stop */
+enum { REC_ASK_NONE, REC_ASK_OTHER, REC_ASK_START, REC_ASK_STOP };
 /* Entry worker, every round: what runs when analog ends is stopped, and a recording of ours that is over gets its frame
- * times; `status`: analog.status while analog is on, else NULL; `toggle`: Back was pushed twice */
-void record_step(int analog, const char *status, int auto_on, int toggle);
+ * times; `status`: analog.status while analog is on, else NULL; `ask`: REC_ASK_* */
+void record_step(int analog, const char *status, int auto_on, int ask);
 
 /* A press or the motors, as DJI numbers what triggers a recording: 1 start, 0 stop, -1 nothing */
 int record_wanted(int trigger, int long_press, int running);
