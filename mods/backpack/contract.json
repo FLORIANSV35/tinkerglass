@@ -7,9 +7,10 @@
     "log_max_bytes": 65536
   },
   "backpack_radio": {
-    "$comment": "The goggles' own Wi-Fi as receiver (src/radio.c), firmware 1.0.1600. module_size: the driver the values here and in backpack_ring hold for. A copy of it is loaded, with the word at log_level_offset, its log level, turned from log_level_was (1) to log_level_now (-1, nothing). npi_family, npi_read, npi_any_address: the factory command that reads registers, and the register kind for which it takes any address; read_words per call. board_ini as the network mod's. channel_mhz: the channel ExpressLRS backpacks use. listen_ms: one stay on it, renewed every renew_ms. poll_ms between reads. A message said again within repeat_ms of the last is the radio repeating itself. retry_ms between tries to start; after tries failures in a row it gives up. lock_file, in the mod's run directory, is held while it has the radio; the network mod waits for it (its wifi.backpack_lock). network_state_file: that mod's, which says its link runs.",
+    "$comment": "The goggles' own Wi-Fi as receiver (src/radio.c), firmware 1.0.1600. module_size: the driver the values here and in backpack_ring hold for. A copy of it is loaded, with the word at log_level_offset, its log level, turned from log_level_was (1) to log_level_now (-1, nothing). npi_family, npi_read, npi_any_address: the factory command that reads registers, and the register kind for which it takes any address; read_words per call. board_ini as the network mod's. channel_mhz: the channel ExpressLRS backpacks use. listen_ms: one stay on it, renewed every renew_ms. poll_ms between reads. A message said again within repeat_ms of the last is the radio repeating itself. retry_ms between tries to start; after tries failures in a row it gives up. lock_file, in the mod's run directory, is held while it has the radio; the network mod waits for it (its wifi.backpack_lock). While the driver is the copy that file holds boot_id's text: left there, the radio was not given back since that boot. network_state_file: that mod's, which says its link runs.",
     "lock_file": "radio.lock",
     "network_state_file": "network.state",
+    "boot_id": "/proc/sys/kernel/random/boot_id",
     "module_name": "sprdwl_ng",
     "module": "/system/lib/modules/sprdwl_ng.ko",
     "module_dep_name": "cfg80211",

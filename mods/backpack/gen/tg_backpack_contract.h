@@ -8,6 +8,7 @@
 
 #define TG_BACKPACK_RADIO_LOCK_FILE "radio.lock"
 #define TG_BACKPACK_RADIO_NETWORK_STATE_FILE "network.state"
+#define TG_BACKPACK_RADIO_BOOT_ID "/proc/sys/kernel/random/boot_id"
 #define TG_BACKPACK_RADIO_MODULE_NAME "sprdwl_ng"
 #define TG_BACKPACK_RADIO_MODULE "/system/lib/modules/sprdwl_ng.ko"
 #define TG_BACKPACK_RADIO_MODULE_DEP_NAME "cfg80211"

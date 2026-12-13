@@ -21,6 +21,27 @@ int owner_take(const char *run) {
     return -1;
 }
 
+static size_t boot_id(char *out, size_t n) {
+    const int fd = open(TG_BACKPACK_RADIO_BOOT_ID, O_RDONLY | O_CLOEXEC);
+    const ssize_t k = fd < 0 ? -1 : read(fd, out, n - 1);
+    if (fd >= 0) close(fd);
+    out[k > 0 ? k : 0] = 0;
+    return strlen(out);
+}
+
+void owner_mark(int changed) {
+    char id[64];
+    if (g_lock < 0 || ftruncate(g_lock, 0)) return;
+    const size_t n = boot_id(id, sizeof id);
+    if (changed && pwrite(g_lock, id, n, 0) != (ssize_t)n) { /* nothing else to tell it with */ }
+}
+
+int owner_marked(void) {
+    char id[64], was[64] = { 0 };
+    const size_t n = boot_id(id, sizeof id);
+    return g_lock >= 0 && n && pread(g_lock, was, sizeof was - 1, 0) == (ssize_t)n && !strcmp(id, was);
+}
+
 void owner_give(void) {
     if (g_lock >= 0) close(g_lock);
     g_lock = -1;

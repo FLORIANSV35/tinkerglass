@@ -153,6 +153,19 @@ static void acting(const char *dir) {
     act_channel(dir, &r5, said, sizeof said);
     CHECK(!*file(dir, "analog.cmd"), "the same again tunes nothing");
 
+    char cmd[256];
+    msg_t_ r1 = { .kind = MSG_CHANNEL, .band = 'R', .channel = 0, .mhz = 5658 };
+    path_of(cmd, sizeof cmd, dir, "analog.cmd");
+    unlink(cmd);
+    mkdir(cmd, 0755);                           /* it cannot be written */
+    act_channel(dir, &r1, said, sizeof said);
+    CHECK(strstr(said, "not sent"), "the command is refused");
+    rmdir(cmd);
+    act_channel(dir, &r1, said, sizeof said);
+    CHECK(!strcmp(file(dir, "analog.cmd"), "set-mode analog band R ch 1 freq 5658\n"), "the same again sends what was not");
+    act_channel(dir, &r5, said, sizeof said);
+    put_file(dir, "analog.cmd", "");
+
     msg_t_ low = { .kind = MSG_CHANNEL, .band = 'L', .channel = 0, .mhz = 5333 };
     act_channel(dir, &low, said, sizeof said);
     CHECK(!*file(dir, "analog.cmd") && strstr(file(dir, "analog.conf"), "freq_mhz=5806"), "out of the radio's range");
@@ -236,6 +249,25 @@ static void osd_messages(const char *dir) {
     send_osd(&o, draw, sizeof draw, 4000);
     osd_blank(&o);
     CHECK(picture(f, &seen, 2, row) && row[1] == '.', "blanked at once");
+
+    send_osd(&o, hello, sizeof hello, 5000);
+    send_osd(&o, hello, sizeof hello, 5000 + TG_BACKPACK_OSD_DRAW_MS - 1);
+    osd_due(&o, 5000 + TG_BACKPACK_OSD_DRAW_MS);
+    CHECK(picture(f, &seen, 2, row) && !strncmp(row, ".LAP 1.", 7), "writes without a draw do not put it off for ever");
+
+    static osd_t late;
+    char away[256], dir2[256], in[300];
+    path_of(dir2, sizeof dir2, dir, "later");
+    path_of(away, sizeof away, dir2, "osd");
+    osd_open(&late, away);
+    send_osd(&late, hello, sizeof hello, 6000);
+    send_osd(&late, draw, sizeof draw, 6000);
+    CHECK(!late.file && late.changed, "no folder yet: the text waits");
+    snprintf(in, sizeof in, "%s", dir2);
+    mkdir(in, 0755);
+    osd_due(&late, 7000);
+    CHECK(late.file && !late.changed, "and is left there once it can be");
+    osd_close(&late);
 }
 
 /* the radio, shared with the network mod */
@@ -254,6 +286,12 @@ static void sharing(const char *dir) {
     CHECK(owner_take(run) == -1, "not while another holds it");
     close(other);
     CHECK(owner_take(run) == 0, "then again");
+    CHECK(!owner_marked(), "nothing changed yet");
+    owner_mark(1);
+    owner_give();                               /* as a crash: the mark stays */
+    CHECK(owner_take(run) == 0 && owner_marked(), "the driver is still the copy");
+    owner_mark(0);
+    CHECK(!owner_marked() && !*file(run, TG_BACKPACK_RADIO_LOCK_FILE), "given back: no mark");
     owner_give();
 
     path_of(state, sizeof state, net, TG_BACKPACK_RADIO_NETWORK_STATE_FILE);

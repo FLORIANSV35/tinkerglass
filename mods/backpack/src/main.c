@@ -26,7 +26,7 @@
 
 static char g_run[160], g_config[192], g_state[224], g_status[224], g_log[224];
 static volatile sig_atomic_t g_stop;
-static void on_stop(int s) { (void)s; g_stop = 1; }
+static void on_stop(int s) { (void)s; g_stop = 1; radio_cancel(); }
 
 static void paths(void) {
     const char *run = getenv("TG_RUN_DIR"), *cfg = getenv("TG_CONFIG_FILE");
@@ -152,13 +152,17 @@ static void run(void) {
                 retry = 0;
                 waiting = 0;
                 espnow_uid(phrase, uid);
+                radio_rec = 0;                  /* and another radio's recording */
+                due = 0;
             }
             if (!*phrase) status("amber", "No bind phrase", "Set the radio's ExpressLRS bind phrase in this mod's settings");
         }
         if (due && now >= due) {
             due = 0;
-            act_record(TG_PATH_ANALOG_DIR, 0, said, sizeof said);
-            say("%s", said);
+            if (on("record")) {                 /* not turned off since it was asked */
+                if (act_record(TG_PATH_ANALOG_DIR, 0, said, sizeof said)) radio_rec = 1;
+                say("%s", said);
+            }
         }
         if (*phrase && !open_ && failures < TG_BACKPACK_RADIO_TRIES && now >= retry) {
             retry = now + TG_BACKPACK_RADIO_RETRY_MS;
@@ -219,7 +223,8 @@ static void run(void) {
                     snprintf(said, sizeof said, "REC stops in %d s", m.delay_s);
                 } else {
                     due = 0;
-                    act_record(TG_PATH_ANALOG_DIR, m.record, said, sizeof said);
+                    if (act_record(TG_PATH_ANALOG_DIR, m.record, said, sizeof said) && !m.record)
+                        radio_rec = 1;          /* the stop is still owed: the radio's next one tries again */
                 }
             } else continue;
             if (strcmp(said, last)) {           /* the radio repeats itself */
@@ -261,7 +266,12 @@ static int down(void) {
     if (!pid) return 0;
     kill(pid, SIGTERM);
     for (int i = 0; i < 200 && running(); i++) usleep(50000);      /* it unloads the driver */
-    if (running()) kill(pid, SIGKILL);
+    if (running()) {
+        kill(pid, SIGKILL);
+        static osd_t osd;
+        osd_open(&osd, TG_PATH_ANALOG_DIR "/" TG_BACKPACK_ANALOG_OSD_FILE);   /* its text would stay on the picture */
+        osd_close(&osd);
+    }
     unlink(g_status);
     unlink(g_state);
     return 0;

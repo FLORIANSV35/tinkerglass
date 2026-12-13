@@ -10,7 +10,10 @@
 /* run: the mod's run directory, for the driver copy. 0 listening, RADIO_BUSY, or -1 with the reason in err */
 int radio_open(const uint8_t uid[6], const char *run, char *err, size_t n);
 
-/* frame: RING_FRAME bytes. A frame's length (802.11, no FCS), 0 none after at most ms, RADIO_BUSY once another
+/* From a signal handler, for good: a radio_open in progress stops waiting and fails */
+void radio_cancel(void);
+
+/* frame: RING_FRAME bytes. A frame's length (802.11, no FCS), 0 none (then it sleeps ms after its reads), RADIO_BUSY once another
  * Wi-Fi has started, -1 the radio is lost */
 int radio_receive(uint8_t *frame, int ms);
 

@@ -55,7 +55,13 @@ again. The command that writes registers is never used.
 Turning the mod off unloads the copy and puts DJI's driver back if it was loaded; a reboot does the same. While it listens the goggles'
 Wi-Fi is taken.
 
+ESP-NOW proves nothing about its sender, here as for any ExpressLRS backpack: someone in range who knows the bind
+phrase, or takes the radio's address off the air, can send the same commands.
+
 With the Network mod the radio changes hands by itself: switching Network on, the mod gives the radio back (its own
 address restored) and Network's link comes up; it listens again once Network is off. DJI's own Wi-Fi does not ask:
 if it starts meanwhile, the mod stops listening and leaves the driver to it, the interface keeping the UID as its
 address. Turn the mod off before turning the goggles' Wi-Fi on.
+
+If the mod crashes, or cannot unload its copy, the Network mod refuses to start: switch the Backpack on and off
+again, or restart the goggles.

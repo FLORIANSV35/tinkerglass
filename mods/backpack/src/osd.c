@@ -5,9 +5,13 @@
 #include "tg_backpack_contract.h"
 
 static void show(osd_t *o) {
-    o->changed = 0;
     if (!o->file) o->file = osd_file_map(o->path);
-    if (o->file) osd_file_write(o->file, (const char (*)[OSD_COLS])o->cell);
+    if (!o->file) {                     /* analog's folder is not there: tried again by osd_due */
+        if (!o->changed) o->changed = 1;
+        return;
+    }
+    o->changed = 0;
+    osd_file_write(o->file, (const char (*)[OSD_COLS])o->cell);
 }
 
 void osd_open(osd_t *o, const char *path) {
@@ -24,7 +28,7 @@ void osd_take(osd_t *o, const msg_t_ *m, long long now) {
         const size_t room = (size_t)(OSD_COLS - m->col), len = strlen(m->text);
         memcpy(o->cell[m->row] + m->col, m->text, len < room ? len : room);
     }
-    o->changed = now;
+    if (!o->changed) o->changed = now;  /* the first one waiting: more text does not put the draw off */
 }
 
 void osd_due(osd_t *o, long long now) {

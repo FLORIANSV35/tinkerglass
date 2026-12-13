@@ -3,6 +3,7 @@
  * analog is on: a command waiting for no service would start analog (mods/analog/entry.c), which a radio
  * switch must not do in the middle of an O4 flight. Recording asks the analog mod's UI, which owns DJI's
  * recorder. The lock is the one of mods/analog/files_lock.h. */
+#define _GNU_SOURCE
 #include <errno.h>
 #include <fcntl.h>
 #include <stdio.h>
@@ -47,7 +48,14 @@ static int replace(const char *path, const char *data, size_t n) {
     const int fd = open(tmp, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
     if (fd < 0) return -1;
     const int ok = write(fd, data, n) == (ssize_t)n && fsync(fd) == 0;
-    if (close(fd) == 0 && ok && rename(tmp, path) == 0) return 0;
+    if (close(fd) == 0 && ok && rename(tmp, path) == 0) {
+        snprintf(tmp, sizeof tmp, "%s", path);      /* its folder, so that the new name lasts too (I6) */
+        char *const slash = strrchr(tmp, '/');
+        if (slash) *slash = 0;
+        const int dir = open(tmp, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+        if (dir >= 0) { fsync(dir); close(dir); }
+        return 0;
+    }
     unlink(tmp);
     return -1;
 }
@@ -83,7 +91,8 @@ void act_channel(const char *dir, const msg_t_ *m, char *said, size_t n) {
     snprintf(want[0], sizeof want[0], "band=%c", m->band);
     snprintf(want[1], sizeof want[1], "channel=%d", m->channel);
     snprintf(want[2], sizeof want[2], "freq_mhz=%d", m->mhz);
-    if (has_line(cur, want[0]) && has_line(cur, want[1]) && has_line(cur, want[2])) {
+    static int unsent;                  /* saved, but the viewer was not told: the same again is not "there" */
+    if (!unsent && has_line(cur, want[0]) && has_line(cur, want[1]) && has_line(cur, want[2])) {
         snprintf(said, n, "%c%d: already there", m->band, m->channel + 1);
         close(lock);
         return;
@@ -112,19 +121,21 @@ void act_channel(const char *dir, const msg_t_ *m, char *said, size_t n) {
         if (fd >= 0) close(fd);
     }
     close(lock);
+    unsent = on && !sent;
     snprintf(said, n, "%c%d  %d MHz%s", m->band, m->channel + 1, m->mhz, !on ? " (kept for analog)" : sent ? "" : ": not sent");
 }
 
-void act_record(const char *dir, int start, char *said, size_t n) {
+int act_record(const char *dir, int start, char *said, size_t n) {
     char conf[256], rec[256], cur[CONF_MAX];
     path_of(conf, sizeof conf, dir, TG_BACKPACK_ANALOG_CONF_FILE);
     path_of(rec, sizeof rec, dir, TG_BACKPACK_ANALOG_REC_FILE);
     if (slurp(conf, cur, sizeof cur) <= 0 || !has_line(cur, "mode=1")) {
         snprintf(said, n, "REC %s: analog is off", start ? "start" : "stop");
-        return;
+        return 0;
     }
     const int ok = replace(rec, start ? "on" : "off", start ? 2 : 3) == 0;
     snprintf(said, n, "REC %s%s", start ? "start" : "stop", ok ? "" : ": not sent");
+    return ok ? 0 : -1;
 }
 
 int act_record_wanted(int *asked, int start) {

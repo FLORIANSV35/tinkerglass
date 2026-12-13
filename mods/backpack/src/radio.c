@@ -14,6 +14,7 @@
 #include <net/if.h>
 #include <net/if_arp.h>
 #include <poll.h>
+#include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -90,14 +91,15 @@ static int module_loaded(const char *name) {
     return access(p, F_OK) == 0;
 }
 
-static int insert(const char *path) {
+/* exists_ok: a module of that name already there will do. Never for the copy: it would be DJI's, which logs */
+static int insert(const char *path, int exists_ok) {
     const int fd = open(path, O_RDONLY | O_CLOEXEC);
     if (fd < 0) return -1;
     const int rc = (int)syscall(SYS_finit_module, fd, "", 0);
     const int e = errno;
     close(fd);
     errno = e;
-    return rc && errno != EEXIST ? -1 : 0;
+    return rc && !(exists_ok && errno == EEXIST) ? -1 : 0;
 }
 
 static int remove_module(const char *name) {
@@ -136,26 +138,34 @@ static int load(const char *run, char *err, size_t n) {
         return -1;
     int rc = -1;
     board_ini();
-    if (!module_loaded(TG_BACKPACK_RADIO_MODULE_DEP_NAME) && insert(TG_BACKPACK_RADIO_MODULE_DEP))
+    if (!module_loaded(TG_BACKPACK_RADIO_MODULE_DEP_NAME) && insert(TG_BACKPACK_RADIO_MODULE_DEP, 1))
         snprintf(err, n, "cannot load " TG_BACKPACK_RADIO_MODULE_DEP_NAME ": %s", strerror(errno));
     else {
         g.had_stock = module_loaded(TG_BACKPACK_RADIO_MODULE_NAME);
         if (g.had_stock && remove_module(TG_BACKPACK_RADIO_MODULE_NAME))
             snprintf(err, n, "cannot unload the Wi-Fi driver: %s", strerror(errno));
-        else if (insert(copy)) {
-            snprintf(err, n, "the changed driver was refused: %s", strerror(errno));
-            if (g.had_stock) insert(TG_BACKPACK_RADIO_MODULE);
-        } else {
-            g.loaded = 1;
-            rc = 0;
+        else {
+            const int was = owner_marked();
+            owner_mark(1);                  /* before it is loaded: a crash from here on leaves the mark */
+            if (insert(copy, 0)) {
+                snprintf(err, n, "the changed driver was refused: %s", strerror(errno));
+                owner_mark(was);
+                if (g.had_stock) insert(TG_BACKPACK_RADIO_MODULE, 1);
+            } else {
+                g.loaded = 1;
+                rc = 0;
+            }
         }
     }
     unlink(copy);
     return rc;
 }
 
+static volatile sig_atomic_t g_cancel;
+void radio_cancel(void) { g_cancel = 1; }
+
 static int find_interface(void) {
-    for (long long end = mono_ms() + TG_BACKPACK_RADIO_IFACE_WAIT_MS; mono_ms() < end; usleep(100000)) {
+    for (long long end = mono_ms() + TG_BACKPACK_RADIO_IFACE_WAIT_MS; mono_ms() < end && !g_cancel; usleep(100000)) {
         for (int i = 0; i < 4; i++) {
             char p[96];
             snprintf(g.ifname, sizeof g.ifname, TG_BACKPACK_RADIO_INTERFACE_PREFIX "%d", i);
@@ -425,7 +435,10 @@ void radio_close(void) {
     }
     /* Another Wi-Fi already runs on this driver: unloading it would cut that Wi-Fi off */
     if (!other && g.ifname[0]) restore_interface();
-    if (g.loaded && !other && remove_module(TG_BACKPACK_RADIO_MODULE_NAME) == 0 && g.had_stock) insert(TG_BACKPACK_RADIO_MODULE);
+    if (g.loaded && !other && remove_module(TG_BACKPACK_RADIO_MODULE_NAME) == 0) {
+        owner_mark(0);                          /* the copy and its address are gone with it */
+        if (g.had_stock) insert(TG_BACKPACK_RADIO_MODULE, 1);
+    }
     g.loaded = g.has_mac = 0;
     g.ifname[0] = 0;
     owner_give();
